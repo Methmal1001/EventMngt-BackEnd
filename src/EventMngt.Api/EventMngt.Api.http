@@ -1,0 +1,37 @@
+# Sample requests for VS Code (REST Client) or Visual Studio. Run the API first: dotnet run --project src/EventMngt.Api
+@host = http://localhost:5138/api/v1
+
+### Sign in (demo customer; development seed only)
+# @name login
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{ "email": "customer@velora.lk", "password": "demo1234" }
+
+###
+@token = {{login.response.body.data.accessToken}}
+
+### Who am I
+GET {{host}}/auth/me
+Authorization: Bearer {{token}}
+
+### Categories (public)
+GET {{host}}/categories
+
+### Vendor search (organic ranking)
+GET {{host}}/vendors?search=photo&page=1&pageSize=10
+
+### Create an event
+# @name ev
+POST {{host}}/events
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "Our wedding", "categoryId": "<category id>", "eventDate": "2027-06-01", "location": "Colombo", "budget": 1500000, "guests": 150 }
+
+### "Delete" the event: a POST that sets IsActiveStatus = false
+POST {{host}}/events/{{ev.response.body.data.id}}/delete
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "reason": "Created by mistake" }
