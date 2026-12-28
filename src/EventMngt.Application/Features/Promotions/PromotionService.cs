@@ -204,7 +204,12 @@ public sealed class PromotionService(IAppDbContext db, ICurrentUser currentUser,
     private async Task ApplyAsync(Advertisement a, SaveAdRequest r, CancellationToken ct)
     {
         var vendorId = r.VendorId;
-        if (!CurrentUser.IsAdmin) vendorId = await MyVendorIdAsync(ct) ?? throw new BusinessRuleException("Create your business profile before advertising.");
+        if (!CurrentUser.IsAdmin)
+        {
+            vendorId = await MyVendorIdAsync(ct) ?? throw new BusinessRuleException("Create your business profile before advertising.");
+            if (await Db.Vendors.AnyAsync(v => v.Id == vendorId && v.Status != AccountStatus.Active, ct))
+                throw new BusinessRuleException("Your business profile isn’t active yet, so it can’t advertise.");
+        }
         else if (vendorId is { } vid && !await Db.Vendors.AnyAsync(v => v.Id == vid, ct)) throw RequestValidationException.For(nameof(r.VendorId), "Vendor not found.");
         (a.Title, a.Subtitle, a.ImageUrl, a.Placement, a.VendorId, a.Link, a.CallToAction, a.StartsAtUtc, a.EndsAtUtc) =
             (r.Title.Trim(), r.Subtitle, r.ImageUrl, r.Placement, vendorId, r.Link, r.CallToAction, r.StartsAtUtc, r.EndsAtUtc);

@@ -25,7 +25,7 @@ dotnet run --project src/EventMngt.Api          # http://localhost:5138  → Swa
 ```
 
 When it runs in Development, the API:
-- applies migrations, creating **Event_DB** if it doesn't exist;
+- applies migrations to the selected database (see below), creating it if it doesn't exist;
 - seeds the reference data;
 - creates these demo accounts:
 
@@ -34,6 +34,19 @@ When it runs in Development, the API:
 | Admin | admin@velora.lk | velora123 |
 | Customer (demo) | customer@velora.lk | demo1234 |
 | Vendor (demo) | vendor@velora.lk | demo1234 |
+
+### Test or live database: one switch
+
+`Database:UseTestDatabase` in `src/EventMngt.Api/appsettings.json` picks the database:
+
+| Value | Connection string | Database |
+|---|---|---|
+| `true` (current setting) | `ConnectionStrings:EventDbTest` | **Event_DB_Tests** |
+| `false` | `ConnectionStrings:EventDb` | **Event_DB** (live) |
+
+The API logs `Database: <name> (<database>)` at start-up so you can see which one is in use. It can also be set with the environment variable `Database__UseTestDatabase=false`.
+
+SQL scripts for both databases (create, schema, checks, test reset) are in [`database/scripts`](database/scripts/README.md).
 
 To create or update the database by hand instead:
 
@@ -45,11 +58,15 @@ dotnet tool run dotnet-ef database update -p src/EventMngt.Infrastructure -s src
 
 | Setting | Where | Notes |
 |---|---|---|
-| `ConnectionStrings:EventDb` | appsettings.json / `ConnectionStrings__EventDb` | Named `EventDb` on purpose, so a machine-wide `ConnectionStrings__DefaultConnection` variable can't redirect it to another database. |
+| `Database:UseTestDatabase` | appsettings.json / `Database__UseTestDatabase` | `true`: use `EventDbTest` (Event_DB_Tests). `false`: use `EventDb` (Event_DB). |
+| `ConnectionStrings:EventDb` | appsettings.json / `ConnectionStrings__EventDb` | Live database. Named `EventDb` on purpose, so a machine-wide `ConnectionStrings__DefaultConnection` variable can't redirect it to another database. |
+| `ConnectionStrings:EventDbTest` | appsettings.json / `ConnectionStrings__EventDbTest` | Test database used while `UseTestDatabase` is `true`. |
+| `App:FrontendUrl` | appsettings.json | Site address used in password-reset and email-confirmation links. Default `http://localhost:3000`. |
 | `Jwt:Key` | user-secrets or `Jwt__Key` | **Required outside Development**: 32+ random characters, never committed. In Development a temporary key is generated (tokens stop working on restart). Set a stable one with `dotnet user-secrets set "Jwt:Key" "<value>" --project src/EventMngt.Api`. |
 | `Seed:*` | appsettings.Development.json | `MigrateOnStartup`, `DemoData`, `AdminPassword`, `DemoPassword`. All off or empty in production. |
 | `Cors:AllowedOrigins` | appsettings.json | `http://localhost:3000` (Nuxt dev) and `http://localhost:3901`. |
 | `RateLimiting:*` | appsettings.json | Per IP, per minute. Global 300; sign-in endpoints 10; contact form 5; uploads 30. |
+| `Payments:*` | appsettings.json | Bank details shown to vendors when they pay: `BankName`, `AccountName`, `AccountNumber`, `Branch`, `SwiftCode`, `Instructions`. **Fill these in**; while they are empty the site tells vendors to contact the team. Also `ReviewWorkingDays` (2), `TimeZone` (Asia/Colombo) and `ProofStoragePath` (App_Data/payment-proofs). |
 | `Swagger:Enabled` | appsettings.json | Swagger is always on in Development; set this to `true` to show it elsewhere. |
 
 ## Conventions
@@ -136,10 +153,18 @@ Full list with schemas: **/swagger**. Sample calls: [src/EventMngt.Api/EventMngt
 | Promotions | `offers`, `ads` (always marked sponsored, kept apart from organic ranking, vendor ads need approval, impression and click counts) |
 | Rewards | `rewards`: level, points history, badges, redeem; admin point rules and rewards |
 | Billing | `invoices`: records only, no payment processing; mark paid, void |
+| Payments | `payments/instructions` (public), `payments` (vendor uploads a slip, multipart; admin list), `payments/mine`, `payments/{id}`, `payments/{id}/proof`, `payments/{id}/approve`, `payments/{id}/reject` |
 | Content | `faqs`, `settings`, `enquiries` (contact form) |
 | Admin | `admin/stats`, `admin/users`, `admin/vendors` (verification, featured, status), `admin/logs/*`, `admin/restore/{type}/{id}` |
 | Uploads | `uploads` (multipart `file`) |
 | Health | `/health` (database), `/health/live` |
+
+### Offline payments (no payment gateway)
+1. A vendor who chooses Pro or Premium at sign-up gets an unpaid invoice, and their business is created with status `PendingPayment`: hidden from the public site, listings stay drafts, no ads.
+2. They pay by bank transfer or deposit and upload the slip (JPG, PNG, WebP or PDF, up to 10 MB; the file content is checked, not just the name).
+3. An admin checks it by the end of the 2nd working day (Mon–Fri, Asia/Colombo; public holidays are not counted). Approving marks the invoice paid, applies the plan, activates the business and submits its draft listings for moderation. Rejecting needs a reason; the vendor can send a new slip.
+4. Upgrades work the same way: the current plan stays until the slip is approved.
+5. Slips are stored outside `wwwroot` in `App_Data/payment-proofs` with a SHA-256 fingerprint, served only to the owning vendor and admins, and ignored by git. Back this folder up with the database.
 
 ### Marketplace rules
 - Vendor ranking is organic: a Bayesian average of ratings plus a bonus for verified vendors. Paid ads and membership plans never change it.
@@ -153,7 +178,7 @@ dotnet test
 ```
 
 - **Unit tests:** booking state machine, listing moderation, soft delete, slugs.
-- **Integration tests:** run the real API against a fresh **`Event_DB_Tests`** database, dropped and re-created on each run (only databases whose name ends in `_Tests` can be dropped). They cover sign-in and refresh-token reuse, account closure ending tokens, role checks, delete-by-POST hiding rows, no HTTP DELETE, and the verified-review rule.
+- **Integration tests:** run the real API against a fresh **`Event_DB_Integration_Tests`** database (separate from Event_DB_Tests, so running the tests never wipes the data you test the site with), dropped and re-created on each run (only databases whose name ends in `_Tests` can be dropped). They cover sign-in and refresh-token reuse, account closure ending tokens, role checks, delete-by-POST hiding rows, no HTTP DELETE, and the verified-review rule.
 - Set `EVENTMNGT_TEST_DB` to use another server.
 - CI (GitHub Actions) runs the same tests against SQL Server in Docker and checks that the migrations match the model.
 

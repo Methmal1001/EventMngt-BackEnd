@@ -22,4 +22,6 @@ public class Invoice : BaseEntity
     public string? PaymentNote { get; set; }
     public string? VoidReason { get; set; }
     public Guid? ReferenceId { get; set; }
+    /// <summary>Membership invoices: the plan that starts once this invoice is paid.</summary>
+    public MembershipPlan? Plan { get; set; }
 }

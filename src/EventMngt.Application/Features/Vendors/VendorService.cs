@@ -18,12 +18,14 @@ public interface IVendorService
     Task RecordViewAsync(Guid id, CancellationToken ct);
 
     Task<MyVendorDto> MineAsync(CancellationToken ct);
-    Task<MyVendorDto> CreateMineAsync(SaveVendorRequest request, CancellationToken ct);
+    /// <summary>awaitingPayment: a paid plan was chosen, so the profile stays hidden until the payment proof is approved.</summary>
+    Task<MyVendorDto> CreateMineAsync(SaveVendorRequest request, bool awaitingPayment, CancellationToken ct);
     Task<MyVendorDto> UpdateMineAsync(SaveVendorRequest request, CancellationToken ct);
     Task<MyVendorDto> RequestVerificationAsync(CancellationToken ct);
     Task<VendorMediaDto> AddMediaAsync(AddMediaRequest request, CancellationToken ct);
     Task DeleteMediaAsync(Guid mediaId, string? reason, CancellationToken ct);
     Task<IReadOnlyList<VendorFaqDto>> SaveFaqsAsync(SaveVendorFaqsRequest request, CancellationToken ct);
+    Task ReorderMediaAsync(ReorderMediaRequest request, CancellationToken ct);
     Task<IReadOnlyList<DateOnly>> SetUnavailableDatesAsync(SetUnavailableDatesRequest request, CancellationToken ct);
 
     Task<PagedResult<AdminVendorDto>> AdminListAsync(VendorQuery query, CancellationToken ct);
@@ -62,7 +64,8 @@ public sealed class VendorService(IAppDbContext db, ICurrentUser currentUser, Ti
     private static IQueryable<VendorSummaryDto> ToSummary(IQueryable<Row> rows) => rows.Select(x => new VendorSummaryDto(
         x.V.Id, x.V.Slug, x.V.Name, x.V.Tagline, x.V.LogoUrl, x.V.CoverUrl, new NamedRef(x.V.ServiceType.Id, x.V.ServiceType.Slug, x.V.ServiceType.Name), x.V.District,
         Math.Round(x.Rating, 1), x.Reviews, x.Price, x.Discount, x.V.Verification == VerificationStatus.Verified, x.V.YearsExperience,
-        x.V.Specialities, x.V.Categories.Select(c => c.CategoryId).ToList()));
+        x.V.Specialities, x.V.Categories.Select(c => c.CategoryId).ToList(),
+        x.V.IsFeatured, x.V.Membership, x.V.ProfileViews, x.V.ResponseHours, x.V.CreatedAtUtc));
 
     public Task<PagedResult<VendorSummaryDto>> SearchAsync(VendorQuery q, CancellationToken ct)
     {
@@ -118,10 +121,10 @@ public sealed class VendorService(IAppDbContext db, ICurrentUser currentUser, Ti
         return await MyDtoAsync(id, ct);
     }
 
-    public async Task<MyVendorDto> CreateMineAsync(SaveVendorRequest r, CancellationToken ct)
+    public async Task<MyVendorDto> CreateMineAsync(SaveVendorRequest r, bool awaitingPayment, CancellationToken ct)
     {
         if (await MyVendorIdAsync(ct) is not null) throw new ConflictException("You already have a business profile.");
-        var vendor = new Vendor { OwnerUserId = CurrentUser.RequireUserId() };
+        var vendor = new Vendor { OwnerUserId = CurrentUser.RequireUserId(), Status = awaitingPayment ? AccountStatus.PendingPayment : AccountStatus.Active };
         await ApplyAsync(vendor, r, ct);
         vendor.Slug = await UniqueSlugAsync(Slug.From(r.Name), null, ct);
         Db.Vendors.Add(vendor);
@@ -166,6 +169,16 @@ public sealed class VendorService(IAppDbContext db, ICurrentUser currentUser, Ti
     {
         var myId = await MyVendorIdAsync(ct);
         await SoftDeleteAsync<VendorMedia>(mediaId, reason, m => Require(m.VendorId == myId), ct);
+    }
+
+    /// <summary>Sets the display order of the vendor's photos and videos (ids in the wanted order; others keep their place after them).</summary>
+    public async Task ReorderMediaAsync(ReorderMediaRequest r, CancellationToken ct)
+    {
+        var id = await MyVendorIdAsync(ct) ?? throw new NotFoundException("Vendor profile", "me");
+        var media = await Db.VendorMedia.Where(m => m.VendorId == id).ToListAsync(ct);
+        var order = r.MediaIds.Distinct().Select((mid, i) => (mid, i)).ToDictionary(x => x.mid, x => x.i);
+        foreach (var m in media) m.SortOrder = order.TryGetValue(m.Id, out var i) ? i : order.Count + m.SortOrder;
+        await Db.SaveChangesAsync(ct);
     }
 
     public async Task<IReadOnlyList<VendorFaqDto>> SaveFaqsAsync(SaveVendorFaqsRequest r, CancellationToken ct)
@@ -224,6 +237,8 @@ public sealed class VendorService(IAppDbContext db, ICurrentUser currentUser, Ti
     public async Task SetStatusAsync(Guid id, SetVendorStatusRequest r, CancellationToken ct)
     {
         var vendor = await Db.Vendors.GetOrThrowAsync(id, ct);
+        if (vendor.Status == AccountStatus.PendingPayment && r.Status == AccountStatus.Active)
+            throw new BusinessRuleException("This profile is waiting for its plan payment. Approve the payment proof (or mark the invoice paid) to activate it.");
         vendor.Status = r.Status;
         notifications.Notify(vendor.OwnerUserId, NotificationType.System, $"Business profile {r.Status.ToString().ToLowerInvariant()}", r.Reason, "/vendor/profile");
         await Db.SaveChangesAsync(ct);

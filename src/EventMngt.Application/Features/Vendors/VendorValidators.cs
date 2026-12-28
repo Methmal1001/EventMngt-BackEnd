@@ -10,7 +10,8 @@ public sealed class SaveVendorRequestValidator : AbstractValidator<SaveVendorReq
         RuleFor(x => x.Tagline).MaximumLength(160);
         RuleFor(x => x.Description).MaximumLength(5000);
         RuleFor(x => x.ServiceTypeId).NotEmpty();
-        RuleFor(x => x.CategoryIds).NotEmpty().WithMessage("Choose at least one event type you serve.").Must(c => c.Count <= 20);
+        // Empty is allowed so a new vendor can sign up first; the profile checklist (Missing) asks for event types.
+        RuleFor(x => x.CategoryIds).NotNull().Must(c => c.Count <= 20).WithMessage("Choose up to 20 event types.");
         RuleFor(x => x.Specialities).Must(s => s is null || s.Count <= 20);
         RuleForEach(x => x.Specialities).MaximumLength(80);
         RuleFor(x => x.District).NotEmpty().MaximumLength(60);
@@ -75,7 +76,13 @@ public sealed class SetVendorStatusRequestValidator : AbstractValidator<SetVendo
 {
     public SetVendorStatusRequestValidator()
     {
-        RuleFor(x => x.Status).IsInEnum();
+        RuleFor(x => x.Status).IsInEnum()
+            .NotEqual(Domain.Enums.AccountStatus.PendingPayment).WithMessage("A profile only waits for payment after choosing a paid plan; approve or reject its payment proof instead.");
         RuleFor(x => x.Reason).NotEmpty().When(x => x.Status != Domain.Enums.AccountStatus.Active).MaximumLength(500);
     }
+}
+
+public sealed class ReorderMediaRequestValidator : AbstractValidator<ReorderMediaRequest>
+{
+    public ReorderMediaRequestValidator() => RuleFor(x => x.MediaIds).NotNull().Must(m => m.Count <= 100);
 }

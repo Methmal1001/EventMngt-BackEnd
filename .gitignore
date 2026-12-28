@@ -486,6 +486,8 @@ $RECYCLE.BIN/
 # Runtime output
 src/EventMngt.Api/logs/
 src/EventMngt.Api/wwwroot/uploads/*
+# Payment proofs (bank slips) are private customer documents: never commit them
+src/EventMngt.Api/App_Data/
 !src/EventMngt.Api/wwwroot/uploads/.gitkeep
 appsettings.*.local.json
 secrets.json

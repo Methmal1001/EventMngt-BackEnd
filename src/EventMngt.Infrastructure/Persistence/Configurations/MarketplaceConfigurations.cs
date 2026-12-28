@@ -312,6 +312,28 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
     }
 }
 
+public sealed class PaymentSubmissionConfiguration : IEntityTypeConfiguration<PaymentSubmission>
+{
+    public void Configure(EntityTypeBuilder<PaymentSubmission> b)
+    {
+        b.Property(x => x.Reference).HasMaxLength(30).IsRequired();
+        b.Property(x => x.BankReference).HasMaxLength(100);
+        b.Property(x => x.PayerName).HasMaxLength(150).IsRequired();
+        b.Property(x => x.PayerNote).HasMaxLength(500);
+        b.Property(x => x.ProofStoragePath).HasMaxLength(400).IsRequired();
+        b.Property(x => x.ProofFileName).HasMaxLength(200).IsRequired();
+        b.Property(x => x.ProofContentType).HasMaxLength(60).IsRequired();
+        b.Property(x => x.ProofSha256).HasMaxLength(64).IsRequired();
+        b.Property(x => x.ReviewerName).HasMaxLength(150);
+        b.Property(x => x.ReviewNote).HasMaxLength(500);
+        b.HasIndex(x => x.Reference).IsUnique();
+        b.HasIndex(x => new { x.Status, x.ReviewDueUtc });
+        b.HasIndex(x => new { x.VendorId, x.Status });
+        b.HasOne(x => x.Vendor).WithMany().HasForeignKey(x => x.VendorId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne(x => x.Invoice).WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
 public sealed class ContactEnquiryConfiguration : IEntityTypeConfiguration<ContactEnquiry>
 {
     public void Configure(EntityTypeBuilder<ContactEnquiry> b)

@@ -1,6 +1,9 @@
+using EventMngt.Application.Common.Exceptions;
 using EventMngt.Application.Common.Models;
+using EventMngt.Application.Features.Billing;
 using EventMngt.Application.Features.Vendors;
 using EventMngt.Domain.Common;
+using EventMngt.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -28,13 +31,34 @@ public sealed class VendorsController(IVendorService vendors) : ApiControllerBas
 /// <summary>The signed-in vendor's own business profile.</summary>
 [Route("api/v{version:apiVersion}/vendor/profile")]
 [Authorize(Roles = RoleNames.Vendor)]
-public sealed class MyVendorController(IVendorService vendors) : ApiControllerBase
+public sealed class MyVendorController(IVendorService vendors, IInvoiceService invoices) : ApiControllerBase
 {
+    /// <summary>Choose a plan. Free starts at once. A paid plan issues an unpaid invoice and starts only when an admin approves the payment proof (POST /payments).</summary>
+    [HttpPost("membership")]
+    public async Task<ActionResult<ApiResponse<ChangePlanResult>>> ChangePlan(ChangePlanRequest request, CancellationToken ct)
+    {
+        var result = await invoices.ChangeMyPlanAsync(request, ct);
+        return Success(result, result.PaymentRequired ? "Invoice issued. Upload your payment proof to start the new plan." : "Plan updated.");
+    }
+
     [HttpGet]
     public async Task<ActionResult<ApiResponse<MyVendorDto>>> Get(CancellationToken ct) => Success(await vendors.MineAsync(ct));
 
+    /// <summary>
+    /// Create the business profile. With a paid plan (?plan=pro or premium, &amp;billingCycle=monthly or yearly) the profile is created hidden,
+    /// with an unpaid invoice, and goes live only when an admin approves the payment proof.
+    /// </summary>
     [HttpPost]
-    public async Task<ActionResult<ApiResponse<MyVendorDto>>> Create(SaveVendorRequest request, CancellationToken ct) => CreatedData(await vendors.CreateMineAsync(request, ct));
+    public async Task<ActionResult<ApiResponse<MyVendorDto>>> Create(SaveVendorRequest request, CancellationToken ct,
+        [FromQuery] MembershipPlan plan = MembershipPlan.Free, [FromQuery] BillingCycle billingCycle = BillingCycle.Monthly)
+    {
+        if (plan != MembershipPlan.Free && billingCycle is not (BillingCycle.Monthly or BillingCycle.Yearly))
+            throw RequestValidationException.For("billingCycle", "Choose monthly or yearly billing.");
+        var created = await vendors.CreateMineAsync(request, awaitingPayment: plan != MembershipPlan.Free, ct);
+        if (plan == MembershipPlan.Free) return CreatedData(created);
+        await invoices.ChangeMyPlanAsync(new ChangePlanRequest(plan, billingCycle), ct);
+        return CreatedData(created, "Profile saved. It goes live once your payment proof is approved.");
+    }
 
     [HttpPut]
     public async Task<ActionResult<ApiResponse<MyVendorDto>>> Update(SaveVendorRequest request, CancellationToken ct) => Success(await vendors.UpdateMineAsync(request, ct), "Profile saved.");
@@ -52,6 +76,14 @@ public sealed class MyVendorController(IVendorService vendors) : ApiControllerBa
     {
         await vendors.DeleteMediaAsync(mediaId, request?.Reason, ct);
         return Done(Deleted);
+    }
+
+    /// <summary>Set the display order of photos and videos.</summary>
+    [HttpPut("media/order")]
+    public async Task<ActionResult<ApiResponse<object>>> ReorderMedia(ReorderMediaRequest request, CancellationToken ct)
+    {
+        await vendors.ReorderMediaAsync(request, ct);
+        return Done("Order saved.");
     }
 
     /// <summary>Replace the vendor's FAQ list.</summary>

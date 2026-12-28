@@ -17,7 +17,8 @@ public sealed record MessageDto(Guid Id, ActorType SenderType, bool IsMine, stri
 public sealed record ConversationDto(Guid Id, Guid CustomerId, string CustomerName, Guid VendorId, string VendorName, string? VendorLogoUrl, string Subject,
     string? LastMessage, DateTime LastMessageAtUtc, int UnreadCount);
 public sealed record AttachmentRequest(string FileName, string Url, string? ContentType, long SizeBytes);
-public sealed record StartConversationRequest(Guid VendorId, string Subject, string Body);
+/// <summary>Customers pass VendorId. A vendor messaging a customer passes their own VendorId plus CustomerId (needs a booking or quote request between them).</summary>
+public sealed record StartConversationRequest(Guid VendorId, string Subject, string Body, Guid? CustomerId = null);
 public sealed record SendMessageRequest(string Body, List<AttachmentRequest>? Attachments);
 
 public sealed class StartConversationRequestValidator : AbstractValidator<StartConversationRequest>
@@ -74,16 +75,25 @@ public sealed class MessagingService(IAppDbContext db, ICurrentUser currentUser,
     {
         var me = CurrentUser.RequireUserId();
         var vendor = await Db.Vendors.FirstOrDefaultAsync(v => v.Id == r.VendorId && v.Status == AccountStatus.Active, ct) ?? throw new NotFoundException("Vendor", r.VendorId);
-        if (vendor.OwnerUserId == me) throw new BusinessRuleException("You can't message your own business.");
+        var asVendor = vendor.OwnerUserId == me;
+        var customerId = me;
+        if (asVendor)
+        {
+            if (r.CustomerId is not { } cid || cid == me) throw new BusinessRuleException("You can't message your own business.");
+            // Vendors can only open a thread with customers who have already contacted them.
+            if (!await Db.Bookings.AnyAsync(b => b.VendorId == vendor.Id && b.CustomerId == cid, ct)) throw new ForbiddenException("You can message customers who have sent you a quote request.");
+            customerId = cid;
+        }
         // One thread per customer and vendor keeps the history in one place.
-        var conversation = await Db.Conversations.FirstOrDefaultAsync(c => c.CustomerId == me && c.VendorId == vendor.Id, ct);
+        var conversation = await Db.Conversations.FirstOrDefaultAsync(c => c.CustomerId == customerId && c.VendorId == vendor.Id, ct);
         if (conversation is null)
         {
-            conversation = new Conversation { CustomerId = me, VendorId = vendor.Id, Subject = r.Subject.Trim(), LastMessageAtUtc = UtcNow };
+            conversation = new Conversation { CustomerId = customerId, VendorId = vendor.Id, Subject = r.Subject.Trim(), LastMessageAtUtc = UtcNow };
             Db.Conversations.Add(conversation);
         }
-        AddMessage(conversation, me, ActorType.Customer, r.Body, null);
-        notifications.Notify(vendor.OwnerUserId, NotificationType.Message, "New message", r.Subject, "/vendor/messages");
+        AddMessage(conversation, me, asVendor ? ActorType.Vendor : ActorType.Customer, r.Body, null);
+        if (asVendor) notifications.Notify(customerId, NotificationType.Message, $"New message from {vendor.Name}", r.Subject, "/customer/messages");
+        else notifications.Notify(vendor.OwnerUserId, NotificationType.Message, "New message", r.Subject, "/vendor/messages");
         await Db.SaveChangesAsync(ct);
         return (await ConversationsAsync(ct)).First(c => c.Id == conversation.Id);
     }

@@ -35,7 +35,7 @@ public sealed class ReviewService(IAppDbContext db, ICurrentUser currentUser, Ti
         r.Id, r.VendorId, r.Vendor.Name, r.ListingId,
         r.Customer.PrivacyPreferences.ShowReviewName ? r.Customer.Name : r.Customer.Name.Substring(0, 1) + ".",
         r.Rating, r.QualityRating, r.CommunicationRating, r.ValueRating, r.ProfessionalismRating, r.Title, r.Body, r.Photos, r.Recommend, r.EventDate,
-        true, r.Status, r.Votes.Count(v => v.IsHelpful), r.Votes.Count(v => !v.IsHelpful), r.VendorReplyBody, r.VendorRepliedAtUtc, r.Reports.Count, r.CreatedAtUtc);
+        true, r.Status, r.Votes.Count(v => v.IsHelpful), r.Votes.Count(v => !v.IsHelpful), r.VendorReplyBody, r.VendorRepliedAtUtc, r.Reports.Count, r.CreatedAtUtc, r.BookingId);
 
     public async Task<VendorReviewsDto> ForVendorAsync(Guid vendorId, ReviewQuery q, CancellationToken ct)
     {

@@ -17,7 +17,7 @@ public sealed class ConversationsController(IMessagingService messaging) : ApiCo
     [HttpGet("unread-count")]
     public async Task<ActionResult<ApiResponse<int>>> Unread(CancellationToken ct) => Success(await messaging.UnreadCountAsync(ct));
 
-    /// <summary>Customer starts a conversation with a vendor (or continues the existing one).</summary>
+    /// <summary>Customer starts a conversation with a vendor, or a vendor with a customer who sent them a request (or continues the existing one).</summary>
     [HttpPost]
     public async Task<ActionResult<ApiResponse<ConversationDto>>> Start(StartConversationRequest request, CancellationToken ct) => CreatedData(await messaging.StartAsync(request, ct));
 

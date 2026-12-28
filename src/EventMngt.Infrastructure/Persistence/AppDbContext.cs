@@ -67,6 +67,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PointsTransaction> PointsTransactions => Set<PointsTransaction>();
     public DbSet<Redemption> Redemptions => Set<Redemption>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
+    public DbSet<PaymentSubmission> PaymentSubmissions => Set<PaymentSubmission>();
     public DbSet<ContactEnquiry> ContactEnquiries => Set<ContactEnquiry>();
     public DbSet<Faq> Faqs => Set<Faq>();
     public DbSet<SiteSetting> SiteSettings => Set<SiteSetting>();
@@ -83,7 +84,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     {
         builder.Properties<decimal>().HavePrecision(18, 2);
         builder.Properties<decimal?>().HavePrecision(18, 2);
+        // Every DateTime is stored in UTC. Mark values read back as UTC so the API sends "…Z" and browsers convert correctly.
+        builder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+        builder.Properties<DateTime?>().HaveConversion<NullableUtcDateTimeConverter>();
     }
+
+    private sealed class UtcDateTimeConverter() : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>(
+        v => v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v,
+        v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+
+    private sealed class NullableUtcDateTimeConverter() : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime?, DateTime?>(
+        v => v.HasValue && v.Value.Kind == DateTimeKind.Local ? v.Value.ToUniversalTime() : v,
+        v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

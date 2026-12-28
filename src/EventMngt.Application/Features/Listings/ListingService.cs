@@ -94,6 +94,11 @@ public sealed class ListingService(IAppDbContext db, ICurrentUser currentUser, T
     public async Task<ListingDto> SubmitAsync(Guid id, CancellationToken ct)
     {
         var listing = await OwnedAsync(id, ct);
+        var vendorStatus = await Db.Vendors.Where(v => v.Id == listing.VendorId).Select(v => v.Status).FirstAsync(ct);
+        if (!CurrentUser.IsAdmin && vendorStatus != AccountStatus.Active)
+            throw new BusinessRuleException(vendorStatus == AccountStatus.PendingPayment
+                ? "Your plan payment is waiting for approval. The listing is saved as a draft and goes to review as soon as the payment is approved."
+                : "Your business profile isn’t active, so listings can’t be sent for review.");
         var resubmit = listing.Status is ListingStatus.ChangesRequested or ListingStatus.Rejected;
         listing.Submit(UtcNow);
         Log(listing, resubmit ? ModerationAction.Resubmitted : ModerationAction.Submitted, null);

@@ -9,7 +9,8 @@ using Microsoft.Data.SqlClient;
 namespace EventMngt.Tests.Integration;
 
 /// <summary>
-/// Runs the real API against a throwaway SQL Server database (default Event_DB_Tests on the local SQLEXPRESS).
+/// Runs the real API against a throwaway SQL Server database (default Event_DB_Integration_Tests on the local SQLEXPRESS,
+/// kept apart from Event_DB_Tests, which the running API uses while Database:UseTestDatabase is true).
 /// Override with the EVENTMNGT_TEST_DB environment variable. The database is dropped and re-created for each run.
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
@@ -18,7 +19,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public const string AdminPassword = "velora123";
 
     public static readonly string ConnectionString = Environment.GetEnvironmentVariable("EVENTMNGT_TEST_DB")
-        ?? @"Server=ISDU02\SQLEXPRESS;Database=Event_DB_Tests;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True";
+        ?? @"Server=ISDU02\SQLEXPRESS;Database=Event_DB_Integration_Tests;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True";
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -28,6 +29,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting("Database:UseTestDatabase", "false");
         builder.UseSetting("ConnectionStrings:EventDb", ConnectionString);
         builder.UseSetting("Seed:MigrateOnStartup", "true");
         builder.UseSetting("Seed:DemoData", "true");

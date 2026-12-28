@@ -75,6 +75,7 @@ public interface IAppDbContext
     DbSet<Redemption> Redemptions { get; }
 
     DbSet<Invoice> Invoices { get; }
+    DbSet<PaymentSubmission> PaymentSubmissions { get; }
     DbSet<ContactEnquiry> ContactEnquiries { get; }
     DbSet<Faq> Faqs { get; }
     DbSet<SiteSetting> SiteSettings { get; }

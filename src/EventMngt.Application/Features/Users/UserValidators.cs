@@ -40,7 +40,7 @@ public sealed class SetUserStatusRequestValidator : AbstractValidator<SetUserSta
 {
     public SetUserStatusRequestValidator()
     {
-        RuleFor(x => x.Status).IsInEnum();
+        RuleFor(x => x.Status).IsInEnum().NotEqual(Domain.Enums.AccountStatus.PendingPayment).WithMessage("Pending payment applies to business profiles only.");
         RuleFor(x => x.Reason).NotEmpty().When(x => x.Status != Domain.Enums.AccountStatus.Active).WithMessage("Give a reason.").MaximumLength(500);
     }
 }

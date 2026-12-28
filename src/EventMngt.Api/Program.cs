@@ -34,8 +34,8 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
     var config = builder.Configuration;
-    var connectionString = config.GetConnectionString("EventDb")
-        ?? throw new InvalidOperationException("Connection string 'EventDb' is missing.");
+    // Database:UseTestDatabase picks Event_DB_Tests (true) or the live Event_DB (false)
+    var connectionString = DatabaseSelector.ConnectionString(config);
 
     // ---- JWT signing key: never stored in the repo -------------------------------------------
     if (string.IsNullOrWhiteSpace(config["Jwt:Key"]))
@@ -177,7 +177,12 @@ try
 
     // ---- CORS -----------------------------------------------------------------------------
     var origins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-    builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod()
+    // In Development any http://localhost:<port> is allowed too, so the site still works when Nuxt picks 3001, 3002...
+    var allowAnyLocalhost = builder.Environment.IsDevelopment();
+    builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
+        .SetIsOriginAllowed(origin => origins.Contains(origin, StringComparer.OrdinalIgnoreCase)
+            || (allowAnyLocalhost && Uri.TryCreate(origin, UriKind.Absolute, out var u) && u.IsLoopback))
+        .AllowAnyHeader().AllowAnyMethod()
         .WithExposedHeaders(CorrelationIdMiddleware.Header, "api-supported-versions", "Retry-After")));
 
     // ---- Rate limiting ----------------------------------------------------------------------
@@ -241,7 +246,12 @@ try
         o.SupportNonNullableReferenceTypes();
     });
 
+    builder.Services.Configure<EventMngt.Application.Common.Models.AppUrlOptions>(config.GetSection(EventMngt.Application.Common.Models.AppUrlOptions.Section));
+    builder.Services.Configure<EventMngt.Application.Common.Models.PaymentOptions>(config.GetSection(EventMngt.Application.Common.Models.PaymentOptions.Section));
+
     var app = builder.Build();
+    Log.Information("Database: {Name} ({Database})", DatabaseSelector.ConnectionName(config),
+        new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString).InitialCatalog);
 
     // ---- Database: migrate and seed when configured --------------------------------------
     using (var scope = app.Services.CreateScope())
@@ -251,6 +261,9 @@ try
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             await db.Database.MigrateAsync();
+            // SQL Server Express creates databases with AUTO_CLOSE ON, which makes the first request after idle time out.
+            await db.Database.ExecuteSqlRawAsync(
+                "IF DATABASEPROPERTYEX(DB_NAME(), 'IsAutoClose') = 1 EXEC(N'ALTER DATABASE CURRENT SET AUTO_CLOSE OFF')");
             await scope.ServiceProvider.GetRequiredService<DbSeeder>().SeedAsync();
         }
     }

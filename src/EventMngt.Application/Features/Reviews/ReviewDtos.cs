@@ -6,7 +6,7 @@ namespace EventMngt.Application.Features.Reviews;
 public sealed record ReviewDto(
     Guid Id, Guid VendorId, string VendorName, Guid? ListingId, string CustomerName, int Rating, int Quality, int Communication, int Value, int Professionalism,
     string Title, string Body, IReadOnlyList<string> Photos, bool Recommend, DateOnly EventDate, bool IsVerifiedBooking, ReviewStatus Status,
-    int HelpfulCount, int NotHelpfulCount, string? VendorReply, DateTime? VendorRepliedAtUtc, int ReportCount, DateTime CreatedAtUtc);
+    int HelpfulCount, int NotHelpfulCount, string? VendorReply, DateTime? VendorRepliedAtUtc, int ReportCount, DateTime CreatedAtUtc, Guid BookingId);
 
 public sealed record RatingSummaryDto(double Average, int Count, IReadOnlyDictionary<int, int> Breakdown, int RecommendPercent);
 public sealed record VendorReviewsDto(RatingSummaryDto Summary, PagedResult<ReviewDto> Reviews);

@@ -1,5 +1,6 @@
 using EventMngt.Application.Common.Exceptions;
 using EventMngt.Application.Common.Interfaces;
+using EventMngt.Application.Common.Models;
 using EventMngt.Application.Features.Common;
 using EventMngt.Application.Features.Gamification;
 using EventMngt.Domain.Common;
@@ -34,6 +35,7 @@ public sealed class AuthService(
     IPasswordService passwords,
     IEmailSender email,
     IGamificationService gamification,
+    Microsoft.Extensions.Options.IOptions<AppUrlOptions> urls,
     ILogger<AuthService> logger) : ServiceBase(db, currentUser, clock), IAuthService
 {
     public const int MaxFailedLogins = 5;
@@ -188,7 +190,8 @@ public sealed class AuthService(
         var token = AddUserToken(user, TokenPurpose.PasswordReset, ResetTokenLifetime);
         await Db.SaveChangesAsync(ct);
         await email.SendAsync(user.Email, "Reset your VELORA password",
-            $"Use this code to reset your password within 1 hour: {token}\nIf you didn't ask for this, you can ignore this email.", ct);
+            $"Reset your password within 1 hour: {urls.Value.Link($"/auth/reset-password?email={Uri.EscapeDataString(user.Email)}&token={Uri.EscapeDataString(token)}")}\n" +
+            $"Or use this code: {token}\nIf you didn't ask for this, you can ignore this email.", ct);
     }
 
     public async Task ResetPasswordAsync(ResetPasswordRequest request, CancellationToken ct)
@@ -278,7 +281,7 @@ public sealed class AuthService(
     }
 
     private Task SendConfirmationAsync(User user, string token, CancellationToken ct) =>
-        email.SendAsync(user.Email, "Confirm your VELORA email", $"Welcome {user.Name}! Confirm your email with this code: {token} (user {user.Id}).", ct);
+        email.SendAsync(user.Email, "Confirm your VELORA email", $"Welcome {user.Name}! Confirm your email: {urls.Value.Link($"/auth/confirm-email?userId={user.Id}&token={Uri.EscapeDataString(token)}")}\nCode: {token} (user {user.Id}).", ct);
 
     private async Task RevokeAllAsync(Guid userId, string reason, CancellationToken ct)
     {

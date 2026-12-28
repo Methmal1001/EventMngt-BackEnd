@@ -8,7 +8,8 @@ public sealed record NamedRef(Guid Id, string Slug, string Name);
 public sealed record VendorSummaryDto(
     Guid Id, string Slug, string Name, string? Tagline, string? LogoUrl, string? CoverUrl, NamedRef ServiceType, string District,
     double Rating, int ReviewCount, decimal? StartingPrice, int? MaxDiscountPercent, bool IsVerified, int YearsExperience,
-    IReadOnlyList<string> Specialities, IReadOnlyList<Guid> CategoryIds);
+    IReadOnlyList<string> Specialities, IReadOnlyList<Guid> CategoryIds,
+    bool IsFeatured, MembershipPlan Membership, int ProfileViews, int ResponseHours, DateTime CreatedAtUtc);
 
 public sealed record VendorMediaDto(Guid Id, MediaType MediaType, string Url, string? ThumbnailUrl, string? Title, int? DurationSeconds, int SortOrder);
 public sealed record VendorFaqDto(Guid Id, string Question, string Answer, int SortOrder);
@@ -34,6 +35,7 @@ public sealed record SaveVendorRequest(
 public sealed record AddMediaRequest(MediaType MediaType, string Url, string? ThumbnailUrl, string? Title, int? DurationSeconds);
 public sealed record SaveFaqItem(string Question, string Answer);
 public sealed record SaveVendorFaqsRequest(List<SaveFaqItem> Faqs);
+public sealed record ReorderMediaRequest(List<Guid> MediaIds);
 public sealed record SetUnavailableDatesRequest(List<DateOnly> Dates);
 
 public sealed record VerificationDecisionRequest(VerificationStatus Status, string? Note);

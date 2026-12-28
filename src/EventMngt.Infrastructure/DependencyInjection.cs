@@ -14,8 +14,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("EventDb")
-            ?? throw new InvalidOperationException("Connection string 'EventDb' is missing.");
+        var connectionString = DatabaseSelector.ConnectionString(configuration);
 
         services.AddScoped<AuditSaveChangesInterceptor>();
         services.AddDbContext<AppDbContext>((sp, options) =>
