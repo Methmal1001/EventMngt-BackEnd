@@ -66,7 +66,7 @@ dotnet tool run dotnet-ef database update -p src/EventMngt.Infrastructure -s src
 | `Seed:*` | appsettings.Development.json | `MigrateOnStartup`, `DemoData`, `AdminPassword`, `DemoPassword`. All off or empty in production. |
 | `Cors:AllowedOrigins` | appsettings.json | `http://localhost:3000` (Nuxt dev) and `http://localhost:3901`. |
 | `RateLimiting:*` | appsettings.json | Per IP, per minute. Global 300; sign-in endpoints 10; contact form 5; uploads 30. |
-| `Payments:*` | appsettings.json | Bank details shown to vendors when they pay: `BankName`, `AccountName`, `AccountNumber`, `Branch`, `SwiftCode`, `Instructions`. **Fill these in**; while they are empty the site tells vendors to contact the team. Also `ReviewWorkingDays` (2), `TimeZone` (Asia/Colombo) and `ProofStoragePath` (App_Data/payment-proofs). |
+| `Payments:*` | appsettings.json | Bank details shown to vendors when they pay: `BankName`, `AccountName`, `AccountNumber`, `Branch`, `SwiftCode`, `Instructions`. **Fill these in**; while they are empty the site tells vendors to contact the team. Also `ReviewWorkingDays` (2), `TimeZone` (Asia/Colombo), `ProofStoragePath` (folder the slips are saved in as PDF; set to `E:\2026\Event\files\pdfs\ScanDocs`), `LegacyProofStoragePath` (where older slips were kept) and `PublicApiUrl` (address used in the stored slip URL; empty = taken from the request). |
 | `Swagger:Enabled` | appsettings.json | Swagger is always on in Development; set this to `true` to show it elsewhere. |
 
 ## Conventions
@@ -164,7 +164,7 @@ Full list with schemas: **/swagger**. Sample calls: [src/EventMngt.Api/EventMngt
 2. They pay by bank transfer or deposit and upload the slip (any common image format, such as JPG, PNG, WebP, GIF, BMP, TIFF, HEIC or AVIF, or a PDF, up to 10 MB; the real type is read from the file content, so a misnamed file is still accepted and a non-image is refused).
 3. An admin checks it by the end of the 2nd working day (Mon–Fri, Asia/Colombo; public holidays are not counted). Approving marks the invoice paid, applies the plan, activates the business and submits its draft listings for moderation. Rejecting needs a reason; the vendor can send a new slip.
 4. Upgrades work the same way: the current plan stays until the slip is approved.
-5. Slips are stored outside `wwwroot` in `App_Data/payment-proofs` with a SHA-256 fingerprint, served only to the owning vendor and admins, and ignored by git. Back this folder up with the database.
+5. Every slip is saved as a **PDF** in `Payments:ProofStoragePath` (images are converted with Magick.NET: upright, one A4-sized page per image), named `{proof reference}_{invoice number}.pdf`, e.g. `PAY-2026-00001_INV-2026-00005.pdf`. The record stores that file name, the original upload's name and type, a SHA-256 fingerprint and the slip URL (`/api/v1/payments/{id}/proof`, served only to the owning vendor and admins). The folder is outside the repo; back it up with the database.
 
 ### Marketplace rules
 - Vendor ranking is organic: a Bayesian average of ratings plus a bonus for verified vendors. Paid ads and membership plans never change it.

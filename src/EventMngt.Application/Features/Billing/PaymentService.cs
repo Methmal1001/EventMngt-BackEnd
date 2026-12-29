@@ -21,7 +21,8 @@ public sealed record PaymentInstructionsDto(bool Configured, string BankName, st
 public sealed record PaymentSubmissionDto(Guid Id, string Reference, Guid VendorId, string VendorName, string VendorSlug, Guid InvoiceId, string InvoiceNumber,
     PaymentPurpose Purpose, MembershipPlan? Plan, BillingCycle BillingCycle, decimal Amount, PaymentMethod Method, DateOnly PaidOn, string? BankReference,
     string PayerName, string? PayerNote, string ProofFileName, string ProofContentType, long ProofSizeBytes, PaymentReviewStatus Status,
-    DateTime SubmittedAtUtc, DateTime ReviewDueUtc, bool IsOverdue, DateTime? ReviewedAtUtc, string? ReviewerName, string? ReviewNote);
+    DateTime SubmittedAtUtc, DateTime ReviewDueUtc, bool IsOverdue, DateTime? ReviewedAtUtc, string? ReviewerName, string? ReviewNote,
+    string? ProofUrl, string ProofOriginalContentType, string ProofStoredFileName);
 
 public sealed record PaymentVendorDto(string Name, string Slug, string OwnerName, string OwnerEmail, string? OwnerPhone, string? BusinessEmail, string? BusinessPhone,
     string ServiceType, string District, string? Address, string? RegistrationNo, AccountStatus Status, MembershipPlan Membership, DateTime CreatedAtUtc);
@@ -32,11 +33,9 @@ public sealed record PaymentRecordDto(PaymentSubmissionDto Submission, PaymentVe
 
 /// <summary>Form fields sent with the proof file (multipart). InvoiceId may be left out: the vendor's open membership invoice is used.</summary>
 public sealed record SubmitPaymentRequest(Guid? InvoiceId, PaymentMethod Method, DateOnly PaidOn, string? BankReference, string PayerName, string? PayerNote);
-/// <summary>The proof file after the API has checked and stored it.</summary>
-public sealed record StoredProof(string StoragePath, string FileName, string ContentType, long SizeBytes, string Sha256);
 public sealed record ApprovePaymentRequest(string? Note);
 public sealed record RejectPaymentRequest(string Reason);
-public sealed record ProofFile(string StoragePath, string FileName, string ContentType);
+public sealed record ProofFile(string FullPath, string FileName, string ContentType);
 
 public sealed class PaymentQuery : PageQuery
 {
@@ -94,7 +93,8 @@ public static class WorkingDays
 public interface IPaymentService
 {
     PaymentInstructionsDto Instructions();
-    Task<PaymentSubmissionDto> SubmitAsync(SubmitPaymentRequest request, StoredProof proof, CancellationToken ct);
+    /// <summary>Records the payment and saves the slip as "{reference}_{invoice}.pdf". publicApiUrl is used for the stored proof URL.</summary>
+    Task<PaymentSubmissionDto> SubmitAsync(SubmitPaymentRequest request, ProofUpload upload, string publicApiUrl, CancellationToken ct);
     Task<IReadOnlyList<PaymentSubmissionDto>> MineAsync(CancellationToken ct);
     Task<PagedResult<PaymentSubmissionDto>> ListAsync(PaymentQuery query, CancellationToken ct);
     Task<PaymentRecordDto> GetAsync(Guid id, CancellationToken ct);
@@ -105,7 +105,7 @@ public interface IPaymentService
 
 /// <summary>Offline payment proofs: vendors send them, admins approve or reject them by hand. Approval marks the invoice paid and starts the plan.</summary>
 public sealed class PaymentService(IAppDbContext db, ICurrentUser currentUser, TimeProvider clock, INotificationService notifications, IEmailSender email,
-    IOptions<PaymentOptions> options, IOptions<AppUrlOptions> urls, ILogger<PaymentService> logger)
+    IOptions<PaymentOptions> options, IOptions<AppUrlOptions> urls, IPaymentProofStorage storage, ILogger<PaymentService> logger)
     : ServiceBase(db, currentUser, clock), IPaymentService
 {
     private readonly PaymentOptions _options = options.Value;
@@ -120,10 +120,11 @@ public sealed class PaymentService(IAppDbContext db, ICurrentUser currentUser, T
         var now = UtcNow;
         return q.Select(p => new PaymentSubmissionDto(p.Id, p.Reference, p.VendorId, p.Vendor.Name, p.Vendor.Slug, p.InvoiceId, p.Invoice.Number, p.Purpose, p.Plan,
             p.BillingCycle, p.Amount, p.Method, p.PaidOn, p.BankReference, p.PayerName, p.PayerNote, p.ProofFileName, p.ProofContentType, p.ProofSizeBytes, p.Status,
-            p.SubmittedAtUtc, p.ReviewDueUtc, p.Status == PaymentReviewStatus.Pending && p.ReviewDueUtc < now, p.ReviewedAtUtc, p.ReviewerName, p.ReviewNote));
+            p.SubmittedAtUtc, p.ReviewDueUtc, p.Status == PaymentReviewStatus.Pending && p.ReviewDueUtc < now, p.ReviewedAtUtc, p.ReviewerName, p.ReviewNote,
+            p.ProofUrl, p.ProofOriginalContentType == "" ? p.ProofContentType : p.ProofOriginalContentType, p.ProofStoragePath));
     }
 
-    public async Task<PaymentSubmissionDto> SubmitAsync(SubmitPaymentRequest r, StoredProof proof, CancellationToken ct)
+    public async Task<PaymentSubmissionDto> SubmitAsync(SubmitPaymentRequest r, ProofUpload upload, string publicApiUrl, CancellationToken ct)
     {
         var vendorId = await MyVendorIdAsync(ct) ?? throw new BusinessRuleException("Create your business profile first.");
         var vendor = await Db.Vendors.FirstAsync(v => v.Id == vendorId, ct);
@@ -144,15 +145,31 @@ public sealed class PaymentService(IAppDbContext db, ICurrentUser currentUser, T
             Purpose = invoice.Plan is null ? PaymentPurpose.Invoice : vendor.Status == AccountStatus.PendingPayment ? PaymentPurpose.Registration : PaymentPurpose.PlanChange,
             Plan = invoice.Plan, BillingCycle = invoice.BillingCycle, Amount = invoice.Amount,
             Method = r.Method, PaidOn = r.PaidOn, BankReference = Clean(r.BankReference), PayerName = r.PayerName.Trim(), PayerNote = Clean(r.PayerNote),
-            ProofStoragePath = proof.StoragePath, ProofFileName = proof.FileName, ProofContentType = proof.ContentType, ProofSizeBytes = proof.SizeBytes, ProofSha256 = proof.Sha256,
+            ProofFileName = upload.FileName, ProofOriginalContentType = upload.ContentType,
             SubmittedAtUtc = UtcNow, ReviewDueUtc = WorkingDays.DueUtc(UtcNow, _options.ReviewWorkingDays, WorkingDays.Zone(_options.TimeZone)),
         };
+        // Saved as e.g. PAY-2026-00001_INV-2026-00005.pdf, so the file on disk can be matched to the record and the invoice
+        var proof = await storage.SaveAsPdfAsync(upload, $"{submission.Reference}_{invoice.Number}", ct);
+        submission.ProofStoragePath = proof.StoragePath;
+        submission.ProofContentType = proof.ContentType;
+        submission.ProofSizeBytes = proof.SizeBytes;
+        submission.ProofSha256 = proof.Sha256;
+        var apiUrl = string.IsNullOrWhiteSpace(_options.PublicApiUrl) ? publicApiUrl : _options.PublicApiUrl;
+        submission.ProofUrl = $"{apiUrl.TrimEnd('/')}/api/v1/payments/{submission.Id}/proof";
         Db.PaymentSubmissions.Add(submission);
 
         var admins = await Db.UserRoles.Where(ur => ur.Role.Name == RoleNames.Admin).Select(ur => ur.UserId).Distinct().ToListAsync(ct);
         foreach (var admin in admins)
             notifications.Notify(admin, NotificationType.System, $"Payment proof {submission.Reference} to review", $"{vendor.Name} · LKR {submission.Amount:N0} · {submission.Purpose}", "/admin/payment-proofs");
-        await Db.SaveChangesAsync(ct);
+        try
+        {
+            await Db.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            storage.Delete(proof.StoragePath); // nothing was recorded, so don't keep the file
+            throw;
+        }
         return await Project(Db.PaymentSubmissions.AsNoTracking().Where(p => p.Id == submission.Id)).FirstAsync(ct);
     }
 
@@ -200,7 +217,9 @@ public sealed class PaymentService(IAppDbContext db, ICurrentUser currentUser, T
     public async Task<ProofFile> ProofAsync(Guid id, CancellationToken ct)
     {
         var p = await VisibleAsync(id, ct);
-        return new ProofFile(p.ProofStoragePath, p.ProofFileName, p.ProofContentType);
+        var path = storage.FullPath(p.ProofStoragePath) ?? throw new NotFoundException("Proof file", id);
+        // PDFs are offered under their stored name (PAY-…_INV-….pdf); older image slips keep the name they were sent with
+        return new ProofFile(path, p.ProofContentType == PaymentProofFiles.Pdf ? Path.GetFileName(p.ProofStoragePath) : p.ProofFileName, p.ProofContentType);
     }
 
     public async Task<PaymentRecordDto> ApproveAsync(Guid id, ApprovePaymentRequest r, CancellationToken ct)

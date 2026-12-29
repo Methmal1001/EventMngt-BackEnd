@@ -323,6 +323,8 @@ public sealed class PaymentSubmissionConfiguration : IEntityTypeConfiguration<Pa
         b.Property(x => x.ProofStoragePath).HasMaxLength(400).IsRequired();
         b.Property(x => x.ProofFileName).HasMaxLength(200).IsRequired();
         b.Property(x => x.ProofContentType).HasMaxLength(60).IsRequired();
+        b.Property(x => x.ProofOriginalContentType).HasMaxLength(60).IsRequired();
+        b.Property(x => x.ProofUrl).HasMaxLength(500);
         b.Property(x => x.ProofSha256).HasMaxLength(64).IsRequired();
         b.Property(x => x.ReviewerName).HasMaxLength(150);
         b.Property(x => x.ReviewNote).HasMaxLength(500);

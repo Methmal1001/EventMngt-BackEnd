@@ -1,4 +1,5 @@
 using EventMngt.Application.Common.Interfaces;
+using EventMngt.Application.Features.Billing;
 using EventMngt.Infrastructure.Identity;
 using EventMngt.Infrastructure.Persistence;
 using EventMngt.Infrastructure.Persistence.Interceptors;
@@ -35,6 +36,7 @@ public static class DependencyInjection
         services.AddSingleton<ITokenService, TokenService>();
         services.AddSingleton<IPasswordService, PasswordService>();
         services.AddSingleton<IEmailSender, LoggingEmailSender>();
+        services.AddSingleton<IPaymentProofStorage, PaymentProofStorage>();
         services.AddScoped<DbSeeder>();
         return services;
     }

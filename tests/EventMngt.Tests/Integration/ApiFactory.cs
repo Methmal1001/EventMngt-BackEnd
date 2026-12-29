@@ -21,6 +21,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public static readonly string ConnectionString = Environment.GetEnvironmentVariable("EVENTMNGT_TEST_DB")
         ?? @"Server=ISDU02\SQLEXPRESS;Database=Event_DB_Integration_Tests;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True";
 
+    public static readonly string ProofFolder = Path.Combine(Path.GetTempPath(), "eventmngt-test-slips");
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
@@ -37,6 +39,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Seed:DemoPassword", DemoPassword);
         builder.UseSetting("Logging:Database:Enabled", "false");
         builder.UseSetting("Swagger:Enabled", "true");
+        // Slips from test runs go to a temp folder, never the real ScanDocs folder
+        builder.UseSetting("Payments:ProofStoragePath", ProofFolder);
         builder.UseSetting("RateLimiting:GlobalPerMinute", "100000");
         builder.UseSetting("RateLimiting:AuthPerMinute", "100000");
         builder.UseSetting("RateLimiting:FormsPerMinute", "100000");

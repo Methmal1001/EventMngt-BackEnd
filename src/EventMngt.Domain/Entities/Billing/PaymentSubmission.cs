@@ -28,11 +28,18 @@ public class PaymentSubmission : BaseEntity
     public string PayerName { get; set; } = string.Empty;
     public string? PayerNote { get; set; }
 
+    /// <summary>Stored PDF, relative to Payments:ProofStoragePath, named after the proof reference and invoice (e.g. PAY-2026-00001_INV-2026-00005.pdf).</summary>
     public string ProofStoragePath { get; set; } = string.Empty;
+    /// <summary>Address the stored PDF is served from (admins and the sending vendor only).</summary>
+    public string? ProofUrl { get; set; }
+    /// <summary>Name of the file the vendor uploaded.</summary>
     public string ProofFileName { get; set; } = string.Empty;
+    /// <summary>Type of the stored file: application/pdf (images are converted when uploaded).</summary>
     public string ProofContentType { get; set; } = string.Empty;
+    /// <summary>Real type of the uploaded file, read from its content (e.g. image/jpeg), before conversion.</summary>
+    public string ProofOriginalContentType { get; set; } = string.Empty;
     public long ProofSizeBytes { get; set; }
-    /// <summary>SHA-256 of the file, printed on the approval record so the copy on file can be matched to it.</summary>
+    /// <summary>SHA-256 of the stored PDF, printed on the approval record so the copy on file can be matched to it.</summary>
     public string ProofSha256 { get; set; } = string.Empty;
 
     public PaymentReviewStatus Status { get; set; } = PaymentReviewStatus.Pending;

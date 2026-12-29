@@ -16,6 +16,8 @@
     <PackageVersion Include="Asp.Versioning.Mvc.ApiExplorer" Version="8.1.1" />
     <PackageVersion Include="Swashbuckle.AspNetCore" Version="9.0.6" />
     <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
+    <!-- Documents: payment slips (any image format) converted to PDF -->
+    <PackageVersion Include="Magick.NET-Q8-AnyCPU" Version="15.1.2" />
     <!-- Logging -->
     <PackageVersion Include="Serilog.AspNetCore" Version="9.0.0" />
     <PackageVersion Include="Serilog.Sinks.MSSqlServer" Version="9.0.3" />

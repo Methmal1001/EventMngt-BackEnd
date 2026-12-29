@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ImageMagick;
 
 namespace EventMngt.Tests.Integration;
 
@@ -9,7 +10,14 @@ namespace EventMngt.Tests.Integration;
 [Collection(ApiCollection.Name)]
 public sealed class PaymentTests(ApiFactory factory)
 {
-    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+    private static readonly byte[] Png = Image(MagickFormat.Png);
+
+    /// <summary>A real (tiny) image, so it can be converted to PDF</summary>
+    private static byte[] Image(MagickFormat format, uint width = 120, uint height = 80)
+    {
+        using var image = new MagickImage(MagickColors.SteelBlue, width, height);
+        return image.ToByteArray(format);
+    }
     private static readonly byte[] Pdf = "%PDF-1.4\n%test slip\n"u8.ToArray();
 
     /// <summary>Registers a vendor account and creates its business profile on the given plan.</summary>
@@ -94,7 +102,15 @@ public sealed class PaymentTests(ApiFactory factory)
         Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync($"/api/v1/payments/{paymentId}/proof")).StatusCode);
         var file = await admin.GetAsync($"/api/v1/payments/{paymentId}/proof");
         Assert.Equal(HttpStatusCode.OK, file.StatusCode);
-        Assert.Equal(Png, await file.Content.ReadAsByteArrayAsync());
+        // Images are stored as PDF, named after the proof and invoice, in the slip folder; the URL is saved with the record
+        Assert.Equal("application/pdf", file.Content.Headers.ContentType?.MediaType);
+        Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString((await file.Content.ReadAsByteArrayAsync())[..5]));
+        var stored = submission.GetProperty("proofStoredFileName").GetString()!;
+        Assert.Matches(@"^PAY-\d{4}-\d{5}_INV-\d{4}-\d{5}\.pdf$", stored);
+        Assert.StartsWith(submission.GetProperty("reference").GetString()!, stored);
+        Assert.True(File.Exists(Path.Combine(ApiFactory.ProofFolder, stored)));
+        Assert.EndsWith($"/api/v1/payments/{paymentId}/proof", submission.GetProperty("proofUrl").GetString());
+        Assert.Equal("image/png", submission.GetProperty("proofOriginalContentType").GetString());
 
         // Admins can't skip the payment by switching the profile on
         var activate = await admin.PostAsJsonAsync($"/api/v1/admin/vendors/{vendorId}/status", new { status = "active" });
@@ -155,12 +171,31 @@ public sealed class PaymentTests(ApiFactory factory)
     public async Task Proof_type_comes_from_the_file_content_not_its_name()
     {
         var (vendor, _, _) = await NewVendorAsync("pro");
-        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01];
-        var res = await vendor.PostAsync("/api/v1/payments", ProofForm(jpeg, "farm2.png", "image/png"));
+        // A JPEG saved as .png (a large landscape photo, as phones take them)
+        var res = await vendor.PostAsync("/api/v1/payments", ProofForm(Image(MagickFormat.Jpeg, 3000, 2000), "farm2.png", "image/png"));
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        var body = await res.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("image/jpeg", body.GetProperty("data").GetProperty("proofContentType").GetString());
-        Assert.Equal("farm2.png", body.GetProperty("data").GetProperty("proofFileName").GetString());
+        var data = (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.Equal("image/jpeg", data.GetProperty("proofOriginalContentType").GetString());
+        Assert.Equal("application/pdf", data.GetProperty("proofContentType").GetString());
+        Assert.Equal("farm2.png", data.GetProperty("proofFileName").GetString());
+        var path = Path.Combine(ApiFactory.ProofFolder, data.GetProperty("proofStoredFileName").GetString()!);
+        Assert.StartsWith("%PDF-", System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path)[..5]));
+    }
+
+    [Theory]
+    [InlineData("gif")]
+    [InlineData("webp")]
+    [InlineData("bmp")]
+    [InlineData("tiff")]
+    public async Task Any_common_image_type_is_converted_to_pdf(string kind)
+    {
+        var (vendor, _, _) = await NewVendorAsync("pro");
+        var format = kind switch { "gif" => MagickFormat.Gif, "webp" => MagickFormat.WebP, "bmp" => MagickFormat.Bmp, _ => MagickFormat.Tiff };
+        var res = await vendor.PostAsync("/api/v1/payments", ProofForm(Image(format), $"slip.{kind}", "application/octet-stream"));
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        var data = (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.Equal("application/pdf", data.GetProperty("proofContentType").GetString());
+        Assert.True(File.Exists(Path.Combine(ApiFactory.ProofFolder, data.GetProperty("proofStoredFileName").GetString()!)));
     }
 
     [Fact]
