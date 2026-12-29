@@ -161,7 +161,7 @@ Full list with schemas: **/swagger**. Sample calls: [src/EventMngt.Api/EventMngt
 
 ### Offline payments (no payment gateway)
 1. A vendor who chooses Pro or Premium at sign-up gets an unpaid invoice, and their business is created with status `PendingPayment`: hidden from the public site, listings stay drafts, no ads.
-2. They pay by bank transfer or deposit and upload the slip (JPG, PNG, WebP or PDF, up to 10 MB; the file content is checked, not just the name).
+2. They pay by bank transfer or deposit and upload the slip (any common image format, such as JPG, PNG, WebP, GIF, BMP, TIFF, HEIC or AVIF, or a PDF, up to 10 MB; the real type is read from the file content, so a misnamed file is still accepted and a non-image is refused).
 3. An admin checks it by the end of the 2nd working day (Mon–Fri, Asia/Colombo; public holidays are not counted). Approving marks the invoice paid, applies the plan, activates the business and submits its draft listings for moderation. Rejecting needs a reason; the vendor can send a new slip.
 4. Upgrades work the same way: the current plan stays until the slip is approved.
 5. Slips are stored outside `wwwroot` in `App_Data/payment-proofs` with a SHA-256 fingerprint, served only to the owning vendor and admins, and ignored by git. Back this folder up with the database.

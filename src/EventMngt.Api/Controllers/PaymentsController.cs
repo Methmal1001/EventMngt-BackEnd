@@ -21,14 +21,7 @@ public sealed class PaymentsController(IPaymentService payments, IWebHostEnviron
 {
     private const long MaxProofBytes = 10 * 1024 * 1024;
 
-    private static readonly Dictionary<string, (string ContentType, byte[] Signature)> ProofTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        [".jpg"] = ("image/jpeg", [0xFF, 0xD8, 0xFF]),
-        [".jpeg"] = ("image/jpeg", [0xFF, 0xD8, 0xFF]),
-        [".png"] = ("image/png", [0x89, 0x50, 0x4E, 0x47]),
-        [".webp"] = ("image/webp", [0x52, 0x49, 0x46, 0x46]),
-        [".pdf"] = ("application/pdf", [0x25, 0x50, 0x44, 0x46]),
-    };
+    private const string AllowedTypesMessage = "Use an image (JPG, PNG, WEBP, GIF, BMP, TIFF, HEIC or AVIF) or a PDF.";
 
     private string StorageRoot => Path.GetFullPath(Path.Combine(env.ContentRootPath, options.Value.ProofStoragePath));
 
@@ -36,7 +29,7 @@ public sealed class PaymentsController(IPaymentService payments, IWebHostEnviron
     [HttpGet("instructions"), AllowAnonymous]
     public ActionResult<ApiResponse<PaymentInstructionsDto>> Instructions() => Success(payments.Instructions());
 
-    /// <summary>Send a payment proof (multipart: the form fields plus "file", a JPG, PNG, WEBP or PDF up to 10 MB).</summary>
+    /// <summary>Send a payment proof (multipart: the form fields plus "file", any common image format or a PDF, up to 10 MB).</summary>
     [HttpPost, Authorize(Roles = RoleNames.Vendor)]
     [EnableRateLimiting(RateLimits.Uploads)]
     [RequestSizeLimit(MaxProofBytes + 1024 * 1024)]
@@ -87,19 +80,46 @@ public sealed class PaymentsController(IPaymentService payments, IWebHostEnviron
     public async Task<ActionResult<ApiResponse<PaymentRecordDto>>> Reject(Guid id, RejectPaymentRequest request, CancellationToken ct) =>
         Success(await payments.RejectAsync(id, request, ct), "Payment proof rejected.");
 
-    /// <summary>Checks type, size and file signature, then saves the file with a random name and returns its SHA-256.</summary>
+    /// <summary>
+    /// Works out the real file type from its first bytes. The file name and the browser's type are ignored, so a JPEG saved as
+    /// "slip.png" is still accepted, and anything that isn't really an image or a PDF is refused.
+    /// </summary>
+    internal static (string ContentType, string Extension)? DetectProofType(ReadOnlySpan<byte> h)
+    {
+        if (At(h, 0, 0xFF, 0xD8, 0xFF)) return ("image/jpeg", ".jpg");
+        if (At(h, 0, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) return ("image/png", ".png");
+        if (Ascii(h, 0, "GIF87a") || Ascii(h, 0, "GIF89a")) return ("image/gif", ".gif");
+        if (Ascii(h, 0, "RIFF") && Ascii(h, 8, "WEBP")) return ("image/webp", ".webp");
+        if (Ascii(h, 0, "BM") && h.Length >= 14) return ("image/bmp", ".bmp");
+        if (At(h, 0, 0x49, 0x49, 0x2A, 0x00) || At(h, 0, 0x4D, 0x4D, 0x00, 0x2A)) return ("image/tiff", ".tiff");
+        if (Ascii(h, 4, "ftyp") && h.Length >= 12)
+        {
+            var brand = System.Text.Encoding.ASCII.GetString(h.Slice(8, 4));
+            if (brand is "avif" or "avis") return ("image/avif", ".avif");
+            if (brand is "heic" or "heix" or "heim" or "heis" or "hevc" or "hevx") return ("image/heic", ".heic");
+            if (brand is "mif1" or "msf1") return ("image/heif", ".heif");
+        }
+        // PDFs may have a few bytes of junk before the header; the spec allows it within the first 1 KB
+        var pdf = h.IndexOf("%PDF-"u8);
+        if (pdf >= 0 && pdf < 1024) return ("application/pdf", ".pdf");
+        return null;
+    }
+
+    private static bool At(ReadOnlySpan<byte> h, int offset, params byte[] sig) => h.Length >= offset + sig.Length && h.Slice(offset, sig.Length).SequenceEqual(sig);
+    private static bool Ascii(ReadOnlySpan<byte> h, int offset, string text) => At(h, offset, System.Text.Encoding.ASCII.GetBytes(text));
+
+    /// <summary>Checks size and real file type, then saves the file with a random name and returns its SHA-256.</summary>
     private async Task<StoredProof> StoreAsync(IFormFile? file, CancellationToken ct)
     {
         if (file is null || file.Length == 0) throw RequestValidationException.For("file", "Attach your payment slip or receipt (image or PDF).");
-        var ext = Path.GetExtension(file.FileName);
-        if (!ProofTypes.TryGetValue(ext, out var rule)) throw RequestValidationException.For("file", "Use a JPG, PNG, WEBP image or a PDF.");
         if (file.Length > MaxProofBytes) throw RequestValidationException.For("file", "The file is too large (max 10 MB).");
 
         await using var stream = file.OpenReadStream();
-        var head = new byte[rule.Signature.Length];
-        var read = await stream.ReadAsync(head, ct);
-        if (read < head.Length || !head.AsSpan().SequenceEqual(rule.Signature)) throw RequestValidationException.For("file", "The file content doesn't match its type.");
+        var head = new byte[1024];
+        var read = await stream.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct);
+        var rule = DetectProofType(head.AsSpan(0, read)) ?? throw RequestValidationException.For("file", $"This file isn't an image or a PDF. {AllowedTypesMessage}");
         stream.Position = 0;
+        var ext = rule.Extension;
 
         var now = DateTime.UtcNow;
         var relative = Path.Combine(now.ToString("yyyy"), now.ToString("MM"), $"{Guid.CreateVersion7():N}{ext.ToLowerInvariant()}");

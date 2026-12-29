@@ -152,6 +152,18 @@ public sealed class PaymentTests(ApiFactory factory)
     }
 
     [Fact]
+    public async Task Proof_type_comes_from_the_file_content_not_its_name()
+    {
+        var (vendor, _, _) = await NewVendorAsync("pro");
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01];
+        var res = await vendor.PostAsync("/api/v1/payments", ProofForm(jpeg, "farm2.png", "image/png"));
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("image/jpeg", body.GetProperty("data").GetProperty("proofContentType").GetString());
+        Assert.Equal("farm2.png", body.GetProperty("data").GetProperty("proofFileName").GetString());
+    }
+
+    [Fact]
     public async Task Upgrade_keeps_the_current_plan_until_the_payment_is_approved()
     {
         var (vendor, _, _) = await NewVendorAsync("free");
