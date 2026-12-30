@@ -10,7 +10,10 @@ public sealed record BookingDto(
     Guid Id, string Reference, Guid CustomerId, string CustomerName, Guid VendorId, string VendorName, string VendorSlug,
     Guid? ListingId, string? ListingTitle, PackageTier? Tier, Guid? CustomerEventId, Guid CategoryId, string CategoryName,
     DateOnly EventDate, string Location, int Guests, string? Requirements, BookingStatus Status, QuoteDto? Quote, string? CancelReason,
-    bool CanReview, DateTime CreatedAtUtc, IReadOnlyList<BookingHistoryDto> History);
+    bool CanReview, DateTime CreatedAtUtc, IReadOnlyList<BookingHistoryDto> History, BookingContactDto? CustomerContact);
+
+/// <summary>The customer's contact details, shared with the vendor only once the booking is confirmed.</summary>
+public sealed record BookingContactDto(string Email, string? Phone, string? Location);
 
 public sealed record CreateBookingRequest(Guid VendorId, Guid? ListingId, PackageTier? Tier, Guid? CustomerEventId, Guid CategoryId, DateOnly EventDate, string Location, int Guests, string? Requirements);
 public sealed record SendQuoteRequest(decimal Amount, string? Message, DateOnly ValidUntil);

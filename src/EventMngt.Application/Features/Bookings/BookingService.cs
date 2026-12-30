@@ -185,7 +185,11 @@ public sealed class BookingService(IAppDbContext db, ICurrentUser currentUser, T
             b.CustomerEventId, b.CategoryId, b.Category.Name, b.EventDate, b.Location, b.Guests, b.Requirements, b.Status,
             b.QuoteAmount == null ? null : new QuoteDto(b.QuoteAmount.Value, b.QuoteMessage, b.QuoteValidUntil!.Value, b.QuotedAtUtc!.Value, b.QuoteValidUntil < today),
             b.CancelReason, b.Status == BookingStatus.Completed && !Db.Reviews.Any(r => r.BookingId == b.Id), b.CreatedAtUtc,
-            b.StatusHistory.OrderBy(h => h.CreatedAtUtc).Select(h => new BookingHistoryDto(h.Status, h.Actor, h.Note, h.CreatedAtUtc)).ToList()));
+            b.StatusHistory.OrderBy(h => h.CreatedAtUtc).Select(h => new BookingHistoryDto(h.Status, h.Actor, h.Note, h.CreatedAtUtc)).ToList(),
+            // Contact details stay private during the quote stage; once the customer accepts, the vendor can reach them directly
+            b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.InProgress || b.Status == BookingStatus.Completed
+                ? new BookingContactDto(b.Customer.Email, b.Customer.PhoneNumber, b.Customer.Location)
+                : null));
     }
 
     private async Task<Booking> AsVendorAsync(Guid id, CancellationToken ct)

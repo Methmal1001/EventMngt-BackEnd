@@ -150,7 +150,12 @@ public sealed class BookingAndReviewTests(ApiFactory factory)
 
         var validUntil = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(14)).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         Assert.Equal(HttpStatusCode.OK, (await vendor.PostAsJsonAsync($"/api/v1/bookings/{bookingId}/quote", new { amount = 120000, validUntil })).StatusCode);
+        // The vendor sees the customer's contact details only once the quote is accepted
+        var quoted = await (await vendor.GetAsync($"/api/v1/bookings/{bookingId}")).DataAsync();
+        Assert.True(!quoted.TryGetProperty("customerContact", out var hidden) || hidden.ValueKind == System.Text.Json.JsonValueKind.Null);
         Assert.Equal(HttpStatusCode.OK, (await customer.PostAsync($"/api/v1/bookings/{bookingId}/accept", null)).StatusCode);
+        var confirmed = await (await vendor.GetAsync($"/api/v1/bookings/{bookingId}")).DataAsync();
+        Assert.Equal("customer@velora.lk", confirmed.GetProperty("customerContact").GetProperty("email").GetString());
         Assert.Equal(HttpStatusCode.OK, (await vendor.PostAsync($"/api/v1/bookings/{bookingId}/complete", null)).StatusCode);
 
         Assert.Equal(HttpStatusCode.Created, (await customer.PostAsJsonAsync("/api/v1/reviews", review)).StatusCode);
