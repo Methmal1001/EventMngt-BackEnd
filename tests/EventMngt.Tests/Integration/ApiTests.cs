@@ -191,13 +191,14 @@ public sealed class VendorBookingTests(ApiFactory factory)
         var (_, cName, cPhone) = await NewCustomerAsync();
         object Body(string name, string phone) => new { customerName = name, customerPhone = phone, eventDate = date, categoryId, amount = 50000, location = "Kandy", guests = 120 };
 
-        // The number must belong to a customer with that name; spaces and the +94/0 prefix don't matter
-        Assert.Equal(HttpStatusCode.BadRequest, (await vendor.PostAsJsonAsync("/api/v1/bookings/by-vendor", Body("Somebody Else", aPhone))).StatusCode);
+        // Only the number is needed and it must belong to a customer; spaces and the +94/0 prefix don't matter
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await vendor.PostAsJsonAsync("/api/v1/bookings/by-vendor", new { customerPhone = "011 000 0000", eventDate = date })).StatusCode);
         var localA = "0" + new string(aPhone.Where(char.IsDigit).ToArray())[2..];
-        var sentA = await vendor.PostAsJsonAsync("/api/v1/bookings/by-vendor", Body(aName.ToUpperInvariant(), localA));
+        var sentA = await vendor.PostAsJsonAsync("/api/v1/bookings/by-vendor", new { customerPhone = localA, eventDate = date });
         Assert.Equal(HttpStatusCode.Created, sentA.StatusCode);
         var bookingA = await sentA.DataAsync();
         Assert.Equal("quoted", bookingA.GetProperty("status").GetString());
+        Assert.Equal(aName, bookingA.GetProperty("customerName").GetString());
 
         // Not reserved yet, so a second customer can be offered the same date
         var sentB = await vendor.PostAsJsonAsync("/api/v1/bookings/by-vendor", Body(bName, bPhone));

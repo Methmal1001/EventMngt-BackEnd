@@ -62,10 +62,10 @@ public class Booking : BaseEntity
     /// The vendor books a date for a customer directly (no quote request). It waits as a quote
     /// until the customer confirms it, so the date isn't reserved before then.
     /// </summary>
-    public void ProposeByVendor(decimal amount, string? message, DateOnly validUntil, Guid vendorUserId, DateTime nowUtc)
+    public void ProposeByVendor(decimal? amount, string? message, DateOnly validUntil, Guid vendorUserId, DateTime nowUtc)
     {
         if (Status != BookingStatus.Pending || StatusHistory.Count > 0) throw new BusinessRuleException("Only a new booking can be proposed.");
-        if (amount <= 0) throw new BusinessRuleException("The price must be greater than zero.");
+        if (amount is <= 0) throw new BusinessRuleException("The price must be greater than zero.");
         QuoteAmount = amount;
         QuoteMessage = message;
         QuoteValidUntil = validUntil;

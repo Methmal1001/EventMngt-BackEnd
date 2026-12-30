@@ -71,9 +71,14 @@ public sealed class BookingService(IAppDbContext db, ICurrentUser currentUser, T
         var me = CurrentUser.RequireUserId();
         var vendor = await Db.Vendors.FirstOrDefaultAsync(v => v.OwnerUserId == me, ct) ?? throw new BusinessRuleException("Create your business profile first.");
         if (vendor.Status != AccountStatus.Active) throw new BusinessRuleException("Your business profile isn’t active yet, so you can’t book dates for customers.");
-        if (!await Db.EventCategories.AnyAsync(c => c.Id == r.CategoryId, ct)) throw RequestValidationException.For(nameof(r.CategoryId), "Choose a valid event type.");
+        if (r.CategoryId is { } cid && !await Db.EventCategories.AnyAsync(c => c.Id == cid, ct)) throw RequestValidationException.For(nameof(r.CategoryId), "Choose a valid event type.");
         if (r.ListingId is { } lid && !await Db.Listings.AnyAsync(l => l.Id == lid && l.VendorId == vendor.Id, ct))
             throw RequestValidationException.For(nameof(r.ListingId), "Choose one of your listings.");
+        // Event type is optional: the listing's, else the vendor's, else the first one
+        var categoryId = r.CategoryId
+            ?? await Db.ListingCategories.Where(c => c.ListingId == r.ListingId).Select(c => (Guid?)c.CategoryId).FirstOrDefaultAsync(ct)
+            ?? await Db.VendorCategories.Where(c => c.VendorId == vendor.Id).Select(c => (Guid?)c.CategoryId).FirstOrDefaultAsync(ct)
+            ?? await Db.EventCategories.OrderBy(c => c.SortOrder).Select(c => c.Id).FirstAsync(ct);
 
         // Availability: not marked unavailable and not already booked (open proposals don't hold the date)
         if (await Db.VendorUnavailableDates.AnyAsync(d => d.VendorId == vendor.Id && d.Date == r.EventDate, ct))
@@ -81,8 +86,8 @@ public sealed class BookingService(IAppDbContext db, ICurrentUser currentUser, T
         if (await IsBookedAsync(vendor.Id, r.EventDate, null, ct))
             throw new ConflictException("You already have a confirmed booking on this date.");
 
-        var customer = await FindCustomerAsync(r.CustomerName, r.CustomerPhone, ct)
-            ?? throw RequestValidationException.For(nameof(r.CustomerPhone), "No VELORA customer account matches this name and contact number. Check the number they registered with.");
+        var customer = await FindCustomerAsync(r.CustomerPhone, r.CustomerName, ct)
+            ?? throw new BusinessRuleException($"No VELORA customer account has the number {r.CustomerPhone.Trim()}. Check the number on the customer’s profile, or ask them to add it.");
         if (customer.Id == me) throw new BusinessRuleException("You can't book your own business.");
         if (await Db.Bookings.AnyAsync(b => b.CustomerId == customer.Id && b.VendorId == vendor.Id && b.EventDate == r.EventDate
             && (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Quoted), ct))
@@ -92,7 +97,7 @@ public sealed class BookingService(IAppDbContext db, ICurrentUser currentUser, T
         var booking = new Booking
         {
             Reference = $"VLM-{UtcNow:yyMM}-{Convert.ToHexString(RandomNumberGenerator.GetBytes(2))}",
-            CustomerId = customer.Id, VendorId = vendor.Id, ListingId = r.ListingId, Tier = r.Tier, CategoryId = r.CategoryId,
+            CustomerId = customer.Id, VendorId = vendor.Id, ListingId = r.ListingId, Tier = r.Tier, CategoryId = categoryId,
             EventDate = r.EventDate, Location = r.Location?.Trim() ?? string.Empty, Guests = r.Guests ?? 0, Requirements = r.Message?.Trim(),
         };
         // The customer has until the event (at most two weeks) to confirm
@@ -100,7 +105,8 @@ public sealed class BookingService(IAppDbContext db, ICurrentUser currentUser, T
         booking.ProposeByVendor(r.Amount, r.Message?.Trim(), confirmBy, me, UtcNow);
         Db.Bookings.Add(booking);
 
-        var text = $"{vendor.Name} booked {r.EventDate:dddd d MMMM yyyy} for you ({booking.Reference}, LKR {r.Amount:N0}). " +
+        var price = r.Amount is { } amount ? $", LKR {amount:N0}" : "";
+        var text = $"{vendor.Name} booked {r.EventDate:dddd d MMMM yyyy} for you ({booking.Reference}{price}). " +
                    $"Please confirm by {confirmBy:d MMM yyyy}. The date is reserved for you once you confirm.";
         notifications.Notify(customer.Id, NotificationType.Booking, "Please confirm your booking", text, $"/customer/bookings/{booking.Id}");
         // Same note in the customer's messages, in their one thread with this vendor
@@ -263,21 +269,23 @@ public sealed class BookingService(IAppDbContext db, ICurrentUser currentUser, T
             && (b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.InProgress), ct);
 
     /// <summary>
-    /// The active customer account with this contact number (spaces, dashes and the +94 / 0 prefix ignored)
-    /// whose name matches what the vendor typed (full name, or the first name).
+    /// The active customer account with this contact number (spaces, dashes and the +94 / 0 prefix ignored).
+    /// If several accounts share the number, the name (full or first) picks one; without a match the newest account is used.
     /// </summary>
-    private async Task<User?> FindCustomerAsync(string name, string phone, CancellationToken ct)
+    private async Task<User?> FindCustomerAsync(string phone, string? name, CancellationToken ct)
     {
         var digits = new string(phone.Where(char.IsDigit).ToArray());
         var tail = digits.Length > 9 ? digits[^9..] : digits;
         var candidates = await Db.Users
             .Where(u => u.Status == AccountStatus.Active && u.PhoneNumber != null && u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Customer))
             .Where(u => u.PhoneNumber!.Replace(" ", "").Replace("-", "").Replace("(", "").Replace(")", "").EndsWith(tail))
-            .Take(20).ToListAsync(ct);
+            .OrderByDescending(u => u.CreatedAtUtc).Take(20).ToListAsync(ct);
+        if (candidates.Count <= 1 || string.IsNullOrWhiteSpace(name)) return candidates.FirstOrDefault();
         static string Norm(string s) => string.Join(' ', s.Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
         var wanted = Norm(name);
         return candidates.FirstOrDefault(u => Norm(u.Name) == wanted)
-            ?? candidates.FirstOrDefault(u => Norm(u.Name).Split(' ')[0] == wanted.Split(' ')[0]);
+            ?? candidates.FirstOrDefault(u => Norm(u.Name).Split(' ')[0] == wanted.Split(' ')[0])
+            ?? candidates[0];
     }
 
     private async Task<Booking> AsCustomerAsync(Guid id, CancellationToken ct)

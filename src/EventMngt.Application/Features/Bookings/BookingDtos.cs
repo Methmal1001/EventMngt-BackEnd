@@ -17,11 +17,11 @@ public sealed record BookingContactDto(string Email, string? Phone, string? Loca
 
 public sealed record CreateBookingRequest(Guid VendorId, Guid? ListingId, PackageTier? Tier, Guid? CustomerEventId, Guid CategoryId, DateOnly EventDate, string Location, int Guests, string? Requirements);
 /// <summary>
-/// A vendor books a date for a customer. The customer is found by the contact number on their account
-/// (the name must match too); the booking waits for the customer's confirmation.
+/// A vendor books a date for a customer. Only the contact number is required: it finds the customer's account
+/// (the name, if given, only picks between accounts sharing a number). The booking waits for the customer's confirmation.
 /// </summary>
-public sealed record VendorBookingRequest(string CustomerName, string CustomerPhone, DateOnly EventDate, Guid CategoryId, Guid? ListingId, PackageTier? Tier,
-    string? Location, int? Guests, decimal Amount, string? Message);
+public sealed record VendorBookingRequest(string? CustomerName, string CustomerPhone, DateOnly EventDate, Guid? CategoryId, Guid? ListingId, PackageTier? Tier,
+    string? Location, int? Guests, decimal? Amount, string? Message);
 
 public sealed record SendQuoteRequest(decimal Amount, string? Message, DateOnly ValidUntil);
 public sealed record ReasonRequest(string Reason);
