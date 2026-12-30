@@ -86,6 +86,14 @@ public sealed class PaymentTests(ApiFactory factory)
         var listingId = (await listing.DataAsync()).GetProperty("id").GetGuid();
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await vendor.PostAsync($"/api/v1/listings/{listingId}/submit", null)).StatusCode);
 
+        // Until the payment is approved the vendor is on Free, which holds one listing: a second is refused
+        var second = await vendor.PostAsJsonAsync("/api/v1/listings", new
+        {
+            title = "One too many", serviceTypeId, categoryIds = new[] { categories[0].GetProperty("id").GetGuid() },
+            packages = new[] { new { tier = "basic", name = "Essential", price = 25000 } },
+        });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, second.StatusCode);
+
         // The slip goes in; a second one for the same invoice is refused while the first waits
         var sent = await vendor.PostAsync("/api/v1/payments", ProofForm(Png, "slip.png", "image/png"));
         Assert.Equal(HttpStatusCode.Created, sent.StatusCode);

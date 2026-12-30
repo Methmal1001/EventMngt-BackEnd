@@ -2,6 +2,7 @@ using EventMngt.Application.Common.Exceptions;
 using EventMngt.Application.Common.Extensions;
 using EventMngt.Application.Common.Interfaces;
 using EventMngt.Application.Common.Models;
+using EventMngt.Application.Features.Billing;
 using EventMngt.Application.Features.Common;
 using EventMngt.Application.Features.Gamification;
 using EventMngt.Application.Features.Notifications;
@@ -68,6 +69,7 @@ public sealed class ListingService(IAppDbContext db, ICurrentUser currentUser, T
     public async Task<ListingDto> CreateAsync(SaveListingRequest r, CancellationToken ct)
     {
         var vendorId = await MyVendorIdAsync(ct) ?? throw new BusinessRuleException("Create your business profile before adding listings.");
+        await EnsureRoomForNewListingAsync(vendorId, ct);
         var listing = new Listing { VendorId = vendorId };
         await ApplyAsync(listing, r, ct);
         listing.Slug = await UniqueSlugAsync(Slug.From(r.Title), ct);
@@ -99,6 +101,13 @@ public sealed class ListingService(IAppDbContext db, ICurrentUser currentUser, T
             throw new BusinessRuleException(vendorStatus == AccountStatus.PendingPayment
                 ? "Your plan payment is waiting for approval. The listing is saved as a draft and goes to review as soon as the payment is approved."
                 : "Your business profile isn’t active, so listings can’t be sent for review.");
+        if (!CurrentUser.IsAdmin && listing.Status is not ListingStatus.PendingReview)
+        {
+            var plan = await Db.Vendors.Where(v => v.Id == listing.VendorId).Select(v => v.Membership).FirstAsync(ct);
+            var limit = MembershipPricing.ListingLimit(plan);
+            var live = await Db.Listings.CountAsync(l => l.VendorId == listing.VendorId && l.Id != id && (l.Status == ListingStatus.Published || l.Status == ListingStatus.PendingReview), ct);
+            if (live >= limit) throw new BusinessRuleException($"Your {plan} plan allows {limit} live or in-review listing{(limit == 1 ? "" : "s")}. Unpublish another listing or upgrade your plan.");
+        }
         var resubmit = listing.Status is ListingStatus.ChangesRequested or ListingStatus.Rejected;
         listing.Submit(UtcNow);
         Log(listing, resubmit ? ModerationAction.Resubmitted : ModerationAction.Submitted, null);
@@ -186,6 +195,20 @@ public sealed class ListingService(IAppDbContext db, ICurrentUser currentUser, T
         var myVendor = await MyVendorIdAsync(ct);
         if (listing.VendorId != myVendor && !CurrentUser.IsAdmin) throw new ForbiddenException();
         return listing;
+    }
+
+    /// <summary>
+    /// A plan holds at most its listing limit, drafts included (only rejected listings don't count),
+    /// so every listing a vendor has can go live. Same rule as the Vendor Studio "New listing" button.
+    /// </summary>
+    private async Task EnsureRoomForNewListingAsync(Guid vendorId, CancellationToken ct)
+    {
+        if (CurrentUser.IsAdmin) return;
+        var plan = await Db.Vendors.Where(v => v.Id == vendorId).Select(v => v.Membership).FirstAsync(ct);
+        var limit = MembershipPricing.ListingLimit(plan);
+        var held = await Db.Listings.CountAsync(l => l.VendorId == vendorId && l.Status != ListingStatus.Rejected, ct);
+        if (held >= limit)
+            throw new BusinessRuleException($"Your {plan} plan includes {limit} listing{(limit == 1 ? "" : "s")}, and all are in use. Upgrade your plan or delete a listing to add a new one.");
     }
 
     private Task<ListingDto> GetOwnedDtoAsync(Guid id, CancellationToken ct) => Db.Listings.AsNoTracking().Where(l => l.Id == id).Select(ToDto).FirstAsync(ct);

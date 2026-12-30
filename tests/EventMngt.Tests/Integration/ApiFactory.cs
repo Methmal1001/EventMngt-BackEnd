@@ -58,6 +58,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = $"IF DB_ID(N'{db}') IS NOT NULL BEGIN ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{db}]; END";
         await cmd.ExecuteNonQueryAsync();
+        // Slip numbers restart with the fresh database, so last run's files would collide with this run's names
+        if (Directory.Exists(ProofFolder)) Directory.Delete(ProofFolder, recursive: true);
         _ = Server; // start the host: migrates and seeds the fresh database
     }
 
