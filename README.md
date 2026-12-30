@@ -178,7 +178,7 @@ dotnet test
 ```
 
 - **Unit tests:** booking state machine, listing moderation, soft delete, slugs.
-- **Integration tests:** run the real API against a fresh **`Event_DB_Integration_Tests`** database (separate from Event_DB_Tests, so running the tests never wipes the data you test the site with), dropped and re-created on each run (only databases whose name ends in `_Tests` can be dropped). They cover sign-in and refresh-token reuse, account closure ending tokens, role checks, delete-by-POST hiding rows, no HTTP DELETE, and the verified-review rule.
+- **Integration tests:** run the real API against the test database **`Event_DB_Tests`** (never the live `Event_DB`; a database whose name doesn't end in `_Tests` is refused). Nothing is dropped or reset: the tests use their own `e2e-…@example.com` accounts and soft-delete everything they created at the end of the run, so your test data is kept. They cover sign-in and refresh-token reuse, account closure ending tokens, role checks, delete-by-POST hiding rows, no HTTP DELETE, and the verified-review rule.
 - Set `EVENTMNGT_TEST_DB` to use another server.
 - CI (GitHub Actions) runs the same tests against SQL Server in Docker and checks that the migrations match the model.
 

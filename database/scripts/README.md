@@ -18,7 +18,7 @@ One switch in `src/EventMngt.Api/appsettings.json`:
 Restart the API after changing it. The first log line says which one is in use, for example `Database: EventDbTest (Event_DB_Tests)`.
 The same switch can be set without editing the file: environment variable `Database__UseTestDatabase=false`.
 
-The automated tests (`dotnet test`) use a third database, `Event_DB_Integration_Tests`, which they drop and re-create on every run, so they never touch your test data.
+The project uses only these two databases. The automated tests (`dotnet test`) run against `Event_DB_Tests` and never touch `Event_DB`. They don't drop or reset it: they apply pending migrations, make their own `e2e-…@example.com` accounts, and soft-delete (`IsActiveStatus = 0`) everything they created when the run ends, so the data you entered stays as it was.
 
 ## Folders
 

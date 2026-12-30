@@ -23,11 +23,7 @@ public sealed class PaymentTests(ApiFactory factory)
     /// <summary>Registers a vendor account and creates its business profile on the given plan.</summary>
     private async Task<(HttpClient Client, Guid VendorId, string Slug)> NewVendorAsync(string plan)
     {
-        var client = factory.CreateClient();
-        var email = $"pay{Guid.NewGuid():N}@example.com";
-        var reg = await client.PostAsJsonAsync("/api/v1/auth/register", new { name = "Payment Tester", email, password = "Passw0rd!x", role = "vendor" });
-        Assert.Equal(HttpStatusCode.Created, reg.StatusCode);
-        client.DefaultRequestHeaders.Authorization = new("Bearer", (await reg.DataAsync()).GetProperty("accessToken").GetString());
+        var client = (await factory.RegisterAsync("vendor", "Payment Tester")).Client;
 
         var services = await (await client.GetAsync("/api/v1/service-types")).DataAsync();
         var serviceTypeId = services[0].GetProperty("id").GetGuid();
@@ -38,6 +34,7 @@ public sealed class PaymentTests(ApiFactory factory)
         });
         Assert.Equal(HttpStatusCode.Created, profile.StatusCode);
         var data = await profile.DataAsync();
+        factory.CleanUpVendor(data.GetProperty("profile").GetProperty("summary").GetProperty("id").GetGuid());
         return (client, data.GetProperty("profile").GetProperty("summary").GetProperty("id").GetGuid(), data.GetProperty("profile").GetProperty("summary").GetProperty("slug").GetString()!);
     }
 
@@ -84,6 +81,7 @@ public sealed class PaymentTests(ApiFactory factory)
         });
         Assert.Equal(HttpStatusCode.Created, listing.StatusCode);
         var listingId = (await listing.DataAsync()).GetProperty("id").GetGuid();
+        factory.CleanUpListing(listingId);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await vendor.PostAsync($"/api/v1/listings/{listingId}/submit", null)).StatusCode);
 
         // Until the payment is approved the vendor is on Free, which holds one listing: a second is refused
@@ -105,7 +103,7 @@ public sealed class PaymentTests(ApiFactory factory)
         Assert.Equal(HttpStatusCode.Conflict, (await vendor.PostAsync("/api/v1/payments", ProofForm(Pdf, "slip.pdf", "application/pdf"))).StatusCode);
 
         // Only the vendor and admins can open the file
-        var customer = await factory.ClientForAsync("customer@velora.lk", ApiFactory.DemoPassword);
+        var customer = (await factory.RegisterAsync()).Client;
         Assert.Equal(HttpStatusCode.NotFound, (await customer.GetAsync($"/api/v1/payments/{paymentId}/proof")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync($"/api/v1/payments/{paymentId}/proof")).StatusCode);
         var file = await admin.GetAsync($"/api/v1/payments/{paymentId}/proof");
@@ -229,8 +227,8 @@ public sealed class PaymentTests(ApiFactory factory)
         Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync($"/api/v1/payments/{sent.GetProperty("id").GetGuid()}/approve", new { })).StatusCode);
         Assert.Equal("premium", (await (await vendor.GetAsync("/api/v1/vendor/profile")).DataAsync()).GetProperty("membership").GetString());
 
-        var queue = await (await admin.GetAsync("/api/v1/payments?status=approved&pageSize=100")).DataAsync();
-        Assert.Contains(queue.GetProperty("items").EnumerateArray(), p => p.GetProperty("invoiceId").GetGuid() == invoiceId);
+        var mine2 = await (await vendor.GetAsync("/api/v1/payments/mine")).DataAsync();
+        Assert.Contains(mine2.EnumerateArray(), p => p.GetProperty("invoiceId").GetGuid() == invoiceId && p.GetProperty("status").GetString() == "approved");
     }
 
     [Fact]
