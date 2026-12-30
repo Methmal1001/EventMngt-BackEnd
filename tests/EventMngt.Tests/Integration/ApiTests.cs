@@ -163,3 +163,55 @@ public sealed class BookingAndReviewTests(ApiFactory factory)
         Assert.False(again.IsSuccessStatusCode);
     }
 }
+
+/// <summary>Vendors book a date for a customer by name and contact number; the date is held only once the customer confirms.</summary>
+[Collection(ApiCollection.Name)]
+public sealed class VendorBookingTests(ApiFactory factory)
+{
+    private async Task<(HttpClient Client, string Name, string Phone)> NewCustomerAsync()
+    {
+        var client = factory.CreateClient();
+        var digits = Random.Shared.Next(10_000_000, 99_999_999).ToString();
+        var name = $"Test Customer {Guid.NewGuid().ToString()[..6]}";
+        var phone = $"+94 7{digits[..1]} {digits[1..]}";
+        var reg = await client.PostAsJsonAsync("/api/v1/auth/register", new { name, email = $"vb{Guid.NewGuid():N}@example.com", password = "Passw0rd!x", phoneNumber = phone, role = "customer" });
+        Assert.Equal(HttpStatusCode.Created, reg.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", (await reg.DataAsync()).GetProperty("accessToken").GetString());
+        return (client, name, phone);
+    }
+
+    [Fact]
+    public async Task Vendor_booking_waits_for_the_customer_and_the_first_to_confirm_gets_the_date()
+    {
+        var vendor = await factory.ClientForAsync("vendor@velora.lk", ApiFactory.DemoPassword);
+        var categoryId = (await (await vendor.GetAsync("/api/v1/categories")).DataAsync())[0].GetProperty("id").GetGuid();
+        var date = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(400 + Random.Shared.Next(300))).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var (a, aName, aPhone) = await NewCustomerAsync();
+        var (b, bName, bPhone) = await NewCustomerAsync();
+        var (_, cName, cPhone) = await NewCustomerAsync();
+        object Body(string name, string phone) => new { customerName = name, customerPhone = phone, eventDate = date, categoryId, amount = 50000, location = "Kandy", guests = 120 };
+
+        // The number must belong to a customer with that name; spaces and the +94/0 prefix don't matter
+        Assert.Equal(HttpStatusCode.BadRequest, (await vendor.PostAsJsonAsync("/api/v1/bookings/by-vendor", Body("Somebody Else", aPhone))).StatusCode);
+        var localA = "0" + new string(aPhone.Where(char.IsDigit).ToArray())[2..];
+        var sentA = await vendor.PostAsJsonAsync("/api/v1/bookings/by-vendor", Body(aName.ToUpperInvariant(), localA));
+        Assert.Equal(HttpStatusCode.Created, sentA.StatusCode);
+        var bookingA = await sentA.DataAsync();
+        Assert.Equal("quoted", bookingA.GetProperty("status").GetString());
+
+        // Not reserved yet, so a second customer can be offered the same date
+        var sentB = await vendor.PostAsJsonAsync("/api/v1/bookings/by-vendor", Body(bName, bPhone));
+        Assert.Equal(HttpStatusCode.Created, sentB.StatusCode);
+        var bookingB = await sentB.DataAsync();
+
+        // The customer sees it and is told in their messages
+        var mine = await (await a.GetAsync("/api/v1/bookings/mine")).DataAsync();
+        Assert.Contains(mine.GetProperty("items").EnumerateArray(), x => x.GetProperty("id").GetGuid() == bookingA.GetProperty("id").GetGuid());
+        var threads = await (await a.GetAsync("/api/v1/conversations")).DataAsync();
+        Assert.True(threads.GetArrayLength() > 0);
+
+        Assert.Equal(HttpStatusCode.OK, (await a.PostAsync($"/api/v1/bookings/{bookingA.GetProperty("id").GetGuid()}/accept", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await b.PostAsync($"/api/v1/bookings/{bookingB.GetProperty("id").GetGuid()}/accept", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await vendor.PostAsJsonAsync("/api/v1/bookings/by-vendor", Body(cName, cPhone))).StatusCode);
+    }
+}

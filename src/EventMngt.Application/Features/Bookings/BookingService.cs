@@ -8,6 +8,8 @@ using EventMngt.Application.Features.Gamification;
 using EventMngt.Application.Features.Notifications;
 using EventMngt.Domain.Common;
 using EventMngt.Domain.Entities.Bookings;
+using EventMngt.Domain.Entities.Identity;
+using EventMngt.Domain.Entities.Messaging;
 using EventMngt.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,6 +18,7 @@ namespace EventMngt.Application.Features.Bookings;
 public interface IBookingService
 {
     Task<BookingDto> CreateAsync(CreateBookingRequest request, CancellationToken ct);
+    Task<BookingDto> CreateForCustomerAsync(VendorBookingRequest request, CancellationToken ct);
     Task<PagedResult<BookingDto>> MineAsync(BookingQuery query, CancellationToken ct);
     Task<PagedResult<BookingDto>> AllAsync(BookingQuery query, CancellationToken ct);
     Task<BookingDto> GetAsync(Guid id, CancellationToken ct);
@@ -63,6 +66,58 @@ public sealed class BookingService(IAppDbContext db, ICurrentUser currentUser, T
         return await GetAsync(booking.Id, ct);
     }
 
+    public async Task<BookingDto> CreateForCustomerAsync(VendorBookingRequest r, CancellationToken ct)
+    {
+        var me = CurrentUser.RequireUserId();
+        var vendor = await Db.Vendors.FirstOrDefaultAsync(v => v.OwnerUserId == me, ct) ?? throw new BusinessRuleException("Create your business profile first.");
+        if (vendor.Status != AccountStatus.Active) throw new BusinessRuleException("Your business profile isn’t active yet, so you can’t book dates for customers.");
+        if (!await Db.EventCategories.AnyAsync(c => c.Id == r.CategoryId, ct)) throw RequestValidationException.For(nameof(r.CategoryId), "Choose a valid event type.");
+        if (r.ListingId is { } lid && !await Db.Listings.AnyAsync(l => l.Id == lid && l.VendorId == vendor.Id, ct))
+            throw RequestValidationException.For(nameof(r.ListingId), "Choose one of your listings.");
+
+        // Availability: not marked unavailable and not already booked (open proposals don't hold the date)
+        if (await Db.VendorUnavailableDates.AnyAsync(d => d.VendorId == vendor.Id && d.Date == r.EventDate, ct))
+            throw new BusinessRuleException("You marked this date as unavailable. Make it available in Settings first.");
+        if (await IsBookedAsync(vendor.Id, r.EventDate, null, ct))
+            throw new ConflictException("You already have a confirmed booking on this date.");
+
+        var customer = await FindCustomerAsync(r.CustomerName, r.CustomerPhone, ct)
+            ?? throw RequestValidationException.For(nameof(r.CustomerPhone), "No VELORA customer account matches this name and contact number. Check the number they registered with.");
+        if (customer.Id == me) throw new BusinessRuleException("You can't book your own business.");
+        if (await Db.Bookings.AnyAsync(b => b.CustomerId == customer.Id && b.VendorId == vendor.Id && b.EventDate == r.EventDate
+            && (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Quoted), ct))
+            throw new ConflictException("This customer already has an open request or booking with you for that date.");
+
+        var today = Today;
+        var booking = new Booking
+        {
+            Reference = $"VLM-{UtcNow:yyMM}-{Convert.ToHexString(RandomNumberGenerator.GetBytes(2))}",
+            CustomerId = customer.Id, VendorId = vendor.Id, ListingId = r.ListingId, Tier = r.Tier, CategoryId = r.CategoryId,
+            EventDate = r.EventDate, Location = r.Location?.Trim() ?? string.Empty, Guests = r.Guests ?? 0, Requirements = r.Message?.Trim(),
+        };
+        // The customer has until the event (at most two weeks) to confirm
+        var confirmBy = r.EventDate < today.AddDays(14) ? r.EventDate : today.AddDays(14);
+        booking.ProposeByVendor(r.Amount, r.Message?.Trim(), confirmBy, me, UtcNow);
+        Db.Bookings.Add(booking);
+
+        var text = $"{vendor.Name} booked {r.EventDate:dddd d MMMM yyyy} for you ({booking.Reference}, LKR {r.Amount:N0}). " +
+                   $"Please confirm by {confirmBy:d MMM yyyy}. The date is reserved for you once you confirm.";
+        notifications.Notify(customer.Id, NotificationType.Booking, "Please confirm your booking", text, $"/customer/bookings/{booking.Id}");
+        // Same note in the customer's messages, in their one thread with this vendor
+        var conversation = await Db.Conversations.FirstOrDefaultAsync(c => c.CustomerId == customer.Id && c.VendorId == vendor.Id, ct);
+        if (conversation is null)
+        {
+            conversation = new Conversation { CustomerId = customer.Id, VendorId = vendor.Id, Subject = $"Booking {booking.Reference}", LastMessageAtUtc = UtcNow };
+            Db.Conversations.Add(conversation);
+        }
+        conversation.Messages.Add(new Message { ConversationId = conversation.Id, SenderUserId = me, SenderType = ActorType.Vendor, CreatedAtUtc = UtcNow,
+            Body = $"Hi {customer.Name}, {text} Open “My bookings” to confirm or decline." });
+        conversation.LastMessageAtUtc = UtcNow;
+
+        await Db.SaveChangesAsync(ct);
+        return await GetAsync(booking.Id, ct);
+    }
+
     public async Task<PagedResult<BookingDto>> MineAsync(BookingQuery q, CancellationToken ct)
     {
         var me = CurrentUser.RequireUserId();
@@ -98,6 +153,9 @@ public sealed class BookingService(IAppDbContext db, ICurrentUser currentUser, T
     public async Task<BookingDto> AcceptAsync(Guid id, CancellationToken ct)
     {
         var b = await AsCustomerAsync(id, ct);
+        // A vendor-made booking holds the date only once confirmed, so the date must still be free
+        if (b.IsVendorProposal && await IsBookedAsync(b.VendorId, b.EventDate, b.Id, ct))
+            throw new ConflictException("Sorry, this date has just been booked by someone else. Ask the vendor for another date.");
         b.AcceptQuote(CurrentUser.RequireUserId(), UtcNow);
         var vendor = await Db.Vendors.FirstAsync(v => v.Id == b.VendorId, ct);
         if (b.ListingId is { } lid) await Db.Listings.Where(l => l.Id == lid).ExecuteUpdateAsync(s => s.SetProperty(l => l.BookingCount, l => l.BookingCount + 1), ct);
@@ -198,6 +256,28 @@ public sealed class BookingService(IAppDbContext db, ICurrentUser currentUser, T
         var b = await Db.Bookings.Include(x => x.StatusHistory).GetOrThrowAsync(id, ct);
         if (b.VendorId != vendorId) throw new ForbiddenException("Only the vendor for this booking can do this.");
         return b;
+    }
+
+    private Task<bool> IsBookedAsync(Guid vendorId, DateOnly date, Guid? except, CancellationToken ct) =>
+        Db.Bookings.AnyAsync(b => b.VendorId == vendorId && b.EventDate == date && b.Id != except
+            && (b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.InProgress), ct);
+
+    /// <summary>
+    /// The active customer account with this contact number (spaces, dashes and the +94 / 0 prefix ignored)
+    /// whose name matches what the vendor typed (full name, or the first name).
+    /// </summary>
+    private async Task<User?> FindCustomerAsync(string name, string phone, CancellationToken ct)
+    {
+        var digits = new string(phone.Where(char.IsDigit).ToArray());
+        var tail = digits.Length > 9 ? digits[^9..] : digits;
+        var candidates = await Db.Users
+            .Where(u => u.Status == AccountStatus.Active && u.PhoneNumber != null && u.UserRoles.Any(ur => ur.Role.Name == RoleNames.Customer))
+            .Where(u => u.PhoneNumber!.Replace(" ", "").Replace("-", "").Replace("(", "").Replace(")", "").EndsWith(tail))
+            .Take(20).ToListAsync(ct);
+        static string Norm(string s) => string.Join(' ', s.Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        var wanted = Norm(name);
+        return candidates.FirstOrDefault(u => Norm(u.Name) == wanted)
+            ?? candidates.FirstOrDefault(u => Norm(u.Name).Split(' ')[0] == wanted.Split(' ')[0]);
     }
 
     private async Task<Booking> AsCustomerAsync(Guid id, CancellationToken ct)

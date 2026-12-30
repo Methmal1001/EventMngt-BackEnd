@@ -18,6 +18,11 @@ public sealed class BookingsController(IBookingService bookings) : ApiController
     [HttpPost, Authorize(Roles = RoleNames.Customer)]
     public async Task<ActionResult<ApiResponse<BookingDto>>> Create(CreateBookingRequest request, CancellationToken ct) => CreatedData(await bookings.CreateAsync(request, ct), "Quote requested.");
 
+    /// <summary>Vendor books a date for a customer (found by name and contact number); waits for the customer to confirm.</summary>
+    [HttpPost("by-vendor"), Authorize(Roles = RoleNames.Vendor)]
+    public async Task<ActionResult<ApiResponse<BookingDto>>> CreateForCustomer(VendorBookingRequest request, CancellationToken ct) =>
+        CreatedData(await bookings.CreateForCustomerAsync(request, ct), "Sent to the customer to confirm.");
+
     /// <summary>The caller's bookings (as customer, or as vendor).</summary>
     [HttpGet("mine")]
     public async Task<ActionResult<ApiResponse<PagedResult<BookingDto>>>> Mine([FromQuery] BookingQuery query, CancellationToken ct) => Success(await bookings.MineAsync(query, ct));
